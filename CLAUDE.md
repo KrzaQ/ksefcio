@@ -66,16 +66,19 @@ ksefcio/
 
 ## Development
 
-- `make dev-backend` — runs FastAPI dev server
+- `make` — lists all available targets
+- `make install` — installs backend, client and frontend dependencies
+- `make dev-backend` — runs FastAPI dev server (dev mode, test KSeF API)
 - `make dev-frontend` — runs Vite dev server (proxies API to backend)
+- `make test` — runs backend, client and frontend test suites
 - Frontend and backend run as separate processes in dev.
 
 ## Build and deploy
 
 - Single Docker container: multi-stage build compiles Vue, then serves static files from FastAPI.
 - SQLite DB file mounted as a Docker volume for persistence.
-- `make build` — builds the Docker image.
-- `make deploy` — defined in Makefile.local (e.g. docker compose up on remote).
+- `make docker-build` — builds the Docker image (`make build` is the local frontend bundle).
+- `make deploy` — defined in Makefile.local (e.g. docker compose up on remote); see Makefile.local.example.
 
 ## Data model
 
