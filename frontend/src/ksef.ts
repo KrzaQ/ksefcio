@@ -14,12 +14,26 @@ export interface KsefInvoiceHeader {
   currency: string
 }
 
+/**
+ * Add months to a date, clamping to the last day of the target month.
+ * Plain setMonth() overflows into the next month (2026-01-31 + 3 → 2026-05-01),
+ * which pushes the chunk past the API's 3-month limit.
+ */
+function addMonths(date: Date, months: number): Date {
+  const day = date.getDate()
+  const result = new Date(date)
+  result.setDate(1)
+  result.setMonth(result.getMonth() + months)
+  const lastDayOfMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate()
+  result.setDate(Math.min(day, lastDayOfMonth))
+  return result
+}
+
 /** Split a date range into chunks of at most 3 months (KSeF API limit). */
 function* threeMonthChunks(from: Date, to: Date): Generator<[string, string]> {
   let cursor = new Date(from)
   while (cursor < to) {
-    const chunkEnd = new Date(cursor)
-    chunkEnd.setMonth(chunkEnd.getMonth() + 3)
+    const chunkEnd = addMonths(cursor, 3)
     if (chunkEnd > to) chunkEnd.setTime(to.getTime())
     yield [cursor.toISOString(), chunkEnd.toISOString()]
     cursor = new Date(chunkEnd)

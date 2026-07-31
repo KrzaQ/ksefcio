@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- KSeF sync failing with HTTP 400 (`'dateRange' must not exceed 3 months`) when a chunk started on the 31st of a month — adding 3 months overflowed into the following month (2026-01-31 → 2026-05-01), so the day is now clamped to the end of the target month.
+
 ## [0.3.0] - 2026-05-12
 
 ### Added
