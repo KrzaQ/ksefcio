@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ksefcio.auth import AuthenticatedUser, get_authenticated_user
 from ksefcio.db import (
@@ -162,6 +163,23 @@ async def patch_invoice(
 
 # --- Static files (production: serve built Vue app) ---
 
+
+class SPAStaticFiles(StaticFiles):
+    """Serve index.html for unknown paths so Vue Router deep links survive a refresh.
+
+    Missing assets and unmatched /api paths keep their real 404 — an HTML body for a
+    missing .js only turns the failure into a confusing MIME-type error.
+    """
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or path.startswith(("api/", "assets/")):
+                raise
+            return await super().get_response("index.html", scope)
+
+
 STATIC_DIR = Path(__file__).parent / "static"
 if STATIC_DIR.is_dir():
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    app.mount("/", SPAStaticFiles(directory=STATIC_DIR, html=True), name="static")
