@@ -1,9 +1,12 @@
 import base64
 import hashlib
+import os
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -45,10 +48,60 @@ def _load_ca_certs():
 _load_ca_certs()
 
 
+# --- Dev mode ---
+#
+# KSeF's test environment accepts self-signed certificates, which is the only way
+# to work against a throwaway NIP. Those certs cannot chain to the CCK MF Root, so
+# dev mode relaxes chain verification.
+
+DEV_MODE = bool(os.environ.get("KSEFCIO_DEV"))
+
+# Fail closed: allowlist the sandboxes rather than blocklisting production, so a
+# typo or a new production hostname can never silently run with an unverified
+# certificate chain. An unset KSEF_API_URL is safe — ksef_proxy defaults to test.
+DEV_ALLOWED_KSEF_HOSTS = frozenset(
+    {"api-test.ksef.mf.gov.pl", "api-demo.ksef.mf.gov.pl", "localhost", "127.0.0.1"}
+)
+
+
+def assert_dev_mode_is_safe():
+    """Refuse to start with dev mode pointed at anything but a KSeF sandbox.
+
+    The safety story for the whole send path rests on dev and production being
+    unmistakably separate; a server that boots in a mixed state is worse than one
+    that does not boot at all.
+    """
+    if not DEV_MODE:
+        return
+    url = os.environ.get("KSEF_API_URL")
+    if not url:
+        return
+    host = urlparse(url).hostname
+    if host not in DEV_ALLOWED_KSEF_HOSTS:
+        raise RuntimeError(
+            f"KSEFCIO_DEV is set but KSEF_API_URL points at {host!r}, which is not a "
+            f"known KSeF sandbox ({', '.join(sorted(DEV_ALLOWED_KSEF_HOSTS))}). "
+            "Dev mode disables certificate chain verification and must never run "
+            "against production."
+        )
+
+
 # --- Cert helpers ---
 
 
+def _assert_currently_valid(cert: x509.Certificate, label: str):
+    now = datetime.now(timezone.utc)
+    if now < cert.not_valid_before_utc or now > cert.not_valid_after_utc:
+        raise HTTPException(400, f"Certificate expired or not yet valid: {label}")
+
+
 def verify_cert_chain(user_cert: x509.Certificate):
+    if DEV_MODE:
+        # Still check the validity window — an expired self-signed test cert
+        # otherwise fails later, inside KSeF, with a much less obvious message.
+        _assert_currently_valid(user_cert, "user")
+        return
+
     if _root_cert is None or _intermediate_cert is None:
         raise HTTPException(500, "CA certificates not loaded")
 
@@ -59,16 +112,12 @@ def verify_cert_chain(user_cert: x509.Certificate):
     except Exception as e:
         raise HTTPException(400, f"Certificate chain verification failed: {e}")
 
-    from datetime import datetime, timezone
-
-    now = datetime.now(timezone.utc)
     for cert, label in [
         (user_cert, "user"),
         (_intermediate_cert, "intermediate"),
         (_root_cert, "root"),
     ]:
-        if now < cert.not_valid_before_utc or now > cert.not_valid_after_utc:
-            raise HTTPException(400, f"Certificate expired or not yet valid: {label}")
+        _assert_currently_valid(cert, label)
 
 
 def extract_user_id(cert: x509.Certificate) -> str:

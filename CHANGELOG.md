@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Dev mode (`KSEFCIO_DEV=1`) skips certificate chain verification so self-signed certificates can be used against KSeF's test environment, and refuses to start unless `KSEF_API_URL` points at a known sandbox.
+- `make test-certs` generates self-signed certificates for test identities; `make test` runs backend, client and frontend suites.
+
+### Changed
+- `make dev-backend` binds `0.0.0.0` so it is reachable from inside a container; override with `DEV_HOST=127.0.0.1`.
+
 ## [0.3.2] - 2026-07-31
 
 ### Fixed

@@ -1,4 +1,5 @@
 import base64
+import logging
 import os
 import re
 from contextlib import asynccontextmanager
@@ -10,7 +11,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ksefcio.auth import AuthenticatedUser, get_authenticated_user
+from ksefcio.auth import (
+    DEV_MODE,
+    AuthenticatedUser,
+    assert_dev_mode_is_safe,
+    get_authenticated_user,
+)
 from ksefcio.db import (
     get_db,
     get_invoices,
@@ -26,8 +32,18 @@ from ksefcio.ksef_proxy import close_ksef_client
 from ksefcio.ksef_proxy import router as ksef_router
 
 
+log = logging.getLogger("ksefcio")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    assert_dev_mode_is_safe()
+    if DEV_MODE:
+        log.warning(
+            "KSEFCIO_DEV is set: certificate chain verification is DISABLED. "
+            "KSeF API: %s",
+            os.environ.get("KSEF_API_URL", "(default: api-test)"),
+        )
     await init_db()
     yield
     await close_ksef_client()
