@@ -40,63 +40,81 @@ function* threeMonthChunks(from: Date, to: Date): Generator<[string, string]> {
   }
 }
 
+/**
+ * KSeF subject types, from the querying entity's point of view:
+ *   Subject1 — we are the seller (invoices we issued: receivables)
+ *   Subject2 — we are the buyer  (invoices we received: payables)
+ *   Subject3 — we are a third party named on someone else's invoice
+ */
+export type KsefSubjectType = 'Subject1' | 'Subject2' | 'Subject3'
+
+export const DEFAULT_SUBJECT_TYPES: KsefSubjectType[] = ['Subject1', 'Subject2']
+
 export async function queryKsefInvoices(
   accessToken: string,
   dateFrom: Date,
   dateTo: Date,
+  subjectTypes: KsefSubjectType[] = DEFAULT_SUBJECT_TYPES,
 ): Promise<KsefInvoiceHeader[]> {
-  const allInvoices: KsefInvoiceHeader[] = []
+  // An invoice can legitimately match more than one subject type (self-invoicing,
+  // or a third party that is also the buyer). Dedupe by KSeF number so it is
+  // stored once — the stored role is derived from the NIPs, not from which query
+  // surfaced it, so it does not matter which pass wins.
+  const byKsefNumber = new Map<string, KsefInvoiceHeader>()
   const pageSize = 250
 
-  for (const [chunkFrom, chunkTo] of threeMonthChunks(dateFrom, dateTo)) {
-    let pageOffset = 0
+  for (const subjectType of subjectTypes) {
+    for (const [chunkFrom, chunkTo] of threeMonthChunks(dateFrom, dateTo)) {
+      let pageOffset = 0
 
-    while (true) {
-      const res = await apiFetch(
-        `/api/ksef/invoices/query/metadata?pageSize=${pageSize}&pageOffset=${pageOffset}&sortOrder=Desc`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${accessToken}`,
-          },
-          body: JSON.stringify({
-            subjectType: 'Subject2',
-            dateRange: {
-              dateType: 'Invoicing',
-              from: chunkFrom,
-              to: chunkTo,
+      while (true) {
+        const res = await apiFetch(
+          `/api/ksef/invoices/query/metadata?pageSize=${pageSize}&pageOffset=${pageOffset}&sortOrder=Desc`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${accessToken}`,
             },
-          }),
-        },
-      )
-      if (!res.ok) {
-        const text = await res.text()
-        throw new Error(`KSeF query failed: HTTP ${res.status} — ${text}`)
-      }
+            body: JSON.stringify({
+              subjectType,
+              dateRange: {
+                dateType: 'Invoicing',
+                from: chunkFrom,
+                to: chunkTo,
+              },
+            }),
+          },
+        )
+        if (!res.ok) {
+          const text = await res.text()
+          throw new Error(`KSeF query failed (${subjectType}): HTTP ${res.status} — ${text}`)
+        }
 
-      const data = await res.json()
-      const items: any[] = data.invoices ?? []
-      for (const item of items) {
-        allInvoices.push({
-          ksefNumber: item.ksefNumber,
-          invoiceNumber: item.invoiceNumber,
-          issueDate: item.issueDate,
-          seller: item.seller,
-          buyer: item.buyer,
-          netAmount: item.netAmount,
-          grossAmount: item.grossAmount,
-          vatAmount: item.vatAmount,
-          currency: item.currency,
-        })
-      }
+        const data = await res.json()
+        const items: any[] = data.invoices ?? []
+        for (const item of items) {
+          if (byKsefNumber.has(item.ksefNumber)) continue
+          byKsefNumber.set(item.ksefNumber, {
+            ksefNumber: item.ksefNumber,
+            invoiceNumber: item.invoiceNumber,
+            issueDate: item.issueDate,
+            seller: item.seller,
+            buyer: item.buyer,
+            netAmount: item.netAmount,
+            grossAmount: item.grossAmount,
+            vatAmount: item.vatAmount,
+            currency: item.currency,
+          })
+        }
 
-      if (!data.hasMore) break
-      pageOffset++
+        if (!data.hasMore) break
+        pageOffset++
+      }
     }
   }
 
-  return allInvoices
+  return [...byKsefNumber.values()]
 }
 
 export async function downloadKsefInvoice(

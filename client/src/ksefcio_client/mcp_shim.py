@@ -77,6 +77,7 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         only_unpaid: bool = False,
         since: str | None = None,
         limit: int = 50,
+        role: str = "buyer",
     ) -> dict[str, Any]:
         """List invoices for a given NIP, with corrections folded into their parents.
 
@@ -86,11 +87,19 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
             only_unpaid: drop invoices the user already marked as paid (default false).
             since: ISO date (YYYY-MM-DD); only invoices with issue_date >= since are returned.
             limit: maximum number of rows to return (default 50).
+            role: which side of the invoice this NIP is on. "buyer" (default) =
+                payables, invoices we received and may owe money on. "seller" =
+                receivables, invoices we issued and are owed money on. "all" =
+                both, but note that amounts then point in opposite directions and
+                must not be summed together.
 
         Returns headline fields per invoice (number, dates, parties, amounts, paid/ignored flags,
-        and correction info). Use get_invoice(nip, ksef_ref) for line items and full corrections.
+        and correction info), each tagged with its role. Use get_invoice(nip, ksef_ref) for line
+        items and full corrections.
         """
-        return await tools.list_invoices(state, nip, include_ignored, only_unpaid, since, limit)
+        return await tools.list_invoices(
+            state, nip, include_ignored, only_unpaid, since, limit, role
+        )
 
     @mcp.tool()
     async def get_invoice(nip: str, ksef_ref: str) -> dict[str, Any]:
@@ -103,13 +112,16 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         return await tools.get_invoice(state, nip, ksef_ref)
 
     @mcp.tool()
-    async def unpaid_summary(nip: str | None = None) -> dict[str, Any]:
+    async def unpaid_summary(nip: str | None = None, role: str = "buyer") -> dict[str, Any]:
         """Count and total brutto of unpaid (non-ignored, non-orphan-correction) invoices.
 
         Args:
             nip: 10-digit Polish tax ID to scope to. If omitted, sums across all accessible NIPs.
+            role: "buyer" (default) totals payables — money we owe. "seller" totals
+                receivables — money owed to us. Call it twice to report both; the
+                two are not summable, so there is no combined option.
         """
-        return await tools.unpaid_summary(state, nip)
+        return await tools.unpaid_summary(state, nip, role)
 
     return mcp
 

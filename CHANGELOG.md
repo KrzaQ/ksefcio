@@ -8,12 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Receivables: KSeF sync now pulls invoices you issued (`Subject1`) alongside those you received (`Subject2`), and the invoice list has separate **Zobowiązania** / **Należności** tabs. Direction is derived from the seller NIP rather than stored, so existing invoices need no migration.
+- Custom date range for KSeF sync — leave it empty for the previous default of the last 12 months.
+- MCP `list_invoices` and `unpaid_summary` take a `role` argument (`buyer` = payables, `seller` = receivables). Both default to `buyer`, preserving their previous meaning. `unpaid_summary` deliberately refuses to combine the two.
 - Dev mode (`KSEFCIO_DEV=1`) skips certificate chain verification so self-signed certificates can be used against KSeF's test environment, and refuses to start unless `KSEF_API_URL` points at a known sandbox.
 - `make test-certs` generates self-signed certificates for test identities; `make test` runs backend, client and frontend suites.
 
 ### Changed
 - **Request signatures now cover the request body** (`METHOD\nPATH\nTIMESTAMP\nSHA256(BODY)`). A captured signature can no longer authenticate different content on the same path. The backend, frontend and agent must be updated together — an older `ksefcio-agent` will get 401s against a newer backend.
 - `make dev-backend` binds `0.0.0.0` so it is reachable from inside a container; override with `DEV_HOST=127.0.0.1`.
+
+### Fixed
+- The payment basket could offer to pay invoices you issued yourself once outbound invoices were synced. Transfer generation now refuses any invoice where you are the seller, independently of the UI.
 
 ## [0.3.2] - 2026-07-31
 

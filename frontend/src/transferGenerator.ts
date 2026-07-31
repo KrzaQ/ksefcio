@@ -63,6 +63,17 @@ export function generateTransferFiles(
   invoices: DecryptedInvoice[],
   config: TransferConfig,
 ): string[] {
+  // Last line of defence. The UI hides the button outside the payables tab, but a
+  // transfer file paying ourselves for an invoice we issued would be a real
+  // money movement, so refuse it here too rather than trusting the caller.
+  const issued = invoices.filter(inv => inv.role === 'seller')
+  if (issued.length > 0) {
+    throw new Error(
+      `Nie można wygenerować przelewu dla faktur wystawionych przez nas: ` +
+      issued.map(i => i.invoice_number).join(', '),
+    )
+  }
+
   const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' }).replace(/-/g, '')
   const files: string[] = []
   for (let i = 0; i < invoices.length; i += 32) {

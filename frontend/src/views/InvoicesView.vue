@@ -34,6 +34,11 @@ watch(() => auth.activeNip, () => {
   store.fetchInvoices()
 })
 watch(() => store.showIgnored, () => store.fetchInvoices())
+// Selection is per-direction: a ref selected under Zobowiązania must not survive
+// a switch to Należności, where it would be invisible but still counted.
+watch(() => store.direction, () => {
+  selectedRefs.value = new Set()
+})
 
 function selectNip(nip: string) {
   auth.activeNip = nip
@@ -41,7 +46,10 @@ function selectNip(nip: string) {
 }
 
 const filteredInvoices = computed<EffectiveInvoice[]>(() => {
-  let list = store.effectiveInvoices
+  // directionalInvoices, not effectiveInvoices: selection and the payment basket
+  // both derive from this list, and an invoice we issued must never end up in a
+  // transfer file.
+  let list = store.directionalInvoices
   if (!store.showPaid) {
     list = list.filter(i => !i.paid)
   }
@@ -259,6 +267,11 @@ async function startSync() {
   await doSync(nip)
 }
 
+// Empty = the store's default window (last 12 months).
+const syncFrom = ref('')
+const syncTo = ref('')
+const showSyncRange = ref(false)
+
 async function doSync(nip: string) {
   syncing.value = true
   syncError.value = ''
@@ -275,7 +288,14 @@ async function doSync(nip: string) {
       entity.ksefNips = [...(entity.ksefNips ?? []), nip]
       entities.addEntity(entity)
     }
-    await store.syncFromKsef(tokens.accessToken)
+    // Dates are local-midnight; the "to" end is pushed to end-of-day so an
+    // invoice issued on the chosen last day is not silently excluded.
+    const dateFrom = syncFrom.value ? new Date(`${syncFrom.value}T00:00:00`) : undefined
+    const dateTo = syncTo.value ? new Date(`${syncTo.value}T23:59:59`) : undefined
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      throw new Error('Data "od" jest późniejsza niż data "do"')
+    }
+    await store.syncFromKsef(tokens.accessToken, { dateFrom, dateTo })
   } catch (e) {
     syncError.value = e instanceof Error ? e.message : 'Nieznany błąd'
   } finally {
@@ -309,6 +329,13 @@ async function doSync(nip: string) {
           @keyup.enter="startSync"
         />
         <button
+          @click="showSyncRange = !showSyncRange"
+          class="border border-gray-700 text-gray-400 px-2 py-2 rounded text-sm hover:bg-gray-800 hover:text-gray-200"
+          :title="'Zakres dat synchronizacji'"
+        >
+          {{ showSyncRange ? '▴' : '▾' }} Zakres
+        </button>
+        <button
           @click="startSync"
           :disabled="syncing"
           class="border border-amber-600 text-amber-400 px-4 py-2 rounded text-sm hover:bg-amber-950/40 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -316,6 +343,26 @@ async function doSync(nip: string) {
           {{ syncing ? 'Synchronizacja...' : 'Synchronizuj z KSeF' }}
         </button>
       </div>
+    </div>
+
+    <div v-if="showSyncRange" class="flex items-center gap-3 mb-4 text-sm text-gray-400 border border-gray-800 rounded px-3 py-2">
+      <label class="flex items-center gap-1.5">
+        Od
+        <input type="date" v-model="syncFrom"
+          class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-200 focus:border-amber-500 focus:outline-none" />
+      </label>
+      <label class="flex items-center gap-1.5">
+        Do
+        <input type="date" v-model="syncTo"
+          class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-200 focus:border-amber-500 focus:outline-none" />
+      </label>
+      <button @click="syncFrom = ''; syncTo = ''"
+        class="text-gray-500 hover:text-gray-300 underline">
+        wyczyść
+      </button>
+      <span class="text-xs text-gray-600">
+        Puste = ostatnie 12 miesięcy. Pobiera faktury wystawione i otrzymane.
+      </span>
     </div>
 
     <div v-if="store.syncProgress" class="bg-amber-950/40 text-amber-400 text-sm px-3 py-2 rounded mb-4">
@@ -326,10 +373,29 @@ async function doSync(nip: string) {
       {{ syncError }}
     </div>
 
+    <div class="flex items-center gap-2 mb-4 border-b border-gray-700">
+      <button
+        @click="store.direction = 'buyer'"
+        :class="['px-4 py-2 text-sm border-b-2 -mb-px', store.direction === 'buyer'
+          ? 'border-amber-500 text-amber-400'
+          : 'border-transparent text-gray-500 hover:text-gray-300']"
+      >
+        Zobowiązania <span class="text-xs text-gray-600">({{ store.counts.payable }})</span>
+      </button>
+      <button
+        @click="store.direction = 'seller'"
+        :class="['px-4 py-2 text-sm border-b-2 -mb-px', store.direction === 'seller'
+          ? 'border-amber-500 text-amber-400'
+          : 'border-transparent text-gray-500 hover:text-gray-300']"
+      >
+        Należności <span class="text-xs text-gray-600">({{ store.counts.receivable }})</span>
+      </button>
+    </div>
+
     <div class="flex items-center gap-4 mb-4 text-sm text-gray-400">
       <label class="flex items-center gap-1.5">
         <input type="checkbox" v-model="store.showPaid" />
-        Pokaż opłacone
+        {{ store.direction === 'seller' ? 'Pokaż zapłacone' : 'Pokaż opłacone' }}
       </label>
       <label class="flex items-center gap-1.5">
         <input type="checkbox" v-model="store.showIgnored" />
@@ -353,15 +419,16 @@ async function doSync(nip: string) {
       </button>
       <button @click="bulkAction({ paid: true })" :disabled="bulkActionLoading"
         class="border border-gray-600 text-gray-300 px-3 py-1.5 rounded text-sm hover:bg-gray-800 disabled:opacity-50">
-        Opłacone
+        {{ store.direction === 'seller' ? 'Zapłacone' : 'Opłacone' }}
       </button>
-      <button @click="handleGenerate"
+      <!-- Transfers only make sense for money we owe. -->
+      <button v-if="store.direction === 'buyer'" @click="handleGenerate"
         :disabled="bulkActionLoading || anySelectedMissingAccount"
         class="border border-amber-600 text-amber-400 px-3 py-1.5 rounded text-sm hover:bg-amber-950/40 disabled:opacity-50 disabled:cursor-not-allowed"
         :title="anySelectedMissingAccount ? 'Odznacz faktury bez numeru konta' : ''">
         Generuj koszyk przelewów
       </button>
-      <span v-if="anySelectedMissingAccount" class="text-red-400 text-xs">
+      <span v-if="store.direction === 'buyer' && anySelectedMissingAccount" class="text-red-400 text-xs">
         Odznacz faktury bez numeru konta
       </span>
       <span v-if="bulkActionError" class="text-red-400 text-xs">{{ bulkActionError }}</span>

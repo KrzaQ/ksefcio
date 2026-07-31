@@ -7,6 +7,8 @@ from typing import Any
 
 from ksefcio_client.agent_client import AgentClient
 from ksefcio_client.invoice import (
+    ROLE_BUYER,
+    ROLE_SELLER,
     DecryptedInvoice,
     EffectiveInvoice,
     effective_to_detail,
@@ -65,6 +67,12 @@ async def list_entities(state: ShimState) -> dict[str, Any]:
     return {"identity": state.identity, "name": state.name, "nips": state.nips}
 
 
+def _validate_role(role: str) -> str:
+    if role not in (ROLE_BUYER, ROLE_SELLER, "all"):
+        raise ValueError(f"role must be {ROLE_BUYER!r}, {ROLE_SELLER!r} or 'all'; got {role!r}")
+    return role
+
+
 async def list_invoices(
     state: ShimState,
     nip: str,
@@ -72,16 +80,26 @@ async def list_invoices(
     only_unpaid: bool = False,
     since: str | None = None,
     limit: int = 50,
+    role: str = ROLE_BUYER,
 ) -> dict[str, Any]:
     """Headline list. `since` is an ISO date (YYYY-MM-DD); invoices with
     issue_date >= since are kept. only_unpaid drops paid rows.
+
+    `role` selects direction: 'buyer' (default) lists payables — invoices we
+    received and may owe money on; 'seller' lists receivables we issued; 'all'
+    lists both. The default is 'buyer' because that is what this tool meant
+    before outbound invoicing existed, and because mixing the two silently turns
+    money owed *to* us into money owed *by* us.
     """
     _validate_nip(state, nip)
+    _validate_role(role)
     effective = await _fetch_effective(state, nip)
 
     filtered: list[EffectiveInvoice] = []
     for eff in effective:
         p = eff.parent
+        if role != "all" and p.role != role:
+            continue
         if not include_ignored and p.ignored:
             continue
         if only_unpaid and p.paid:
@@ -117,12 +135,23 @@ async def get_invoice(state: ShimState, nip: str, ksef_ref: str) -> dict[str, An
     raise ValueError(f"invoice {ksef_ref!r} not found for NIP {nip}")
 
 
-async def unpaid_summary(state: ShimState, nip: str | None = None) -> dict[str, Any]:
+async def unpaid_summary(
+    state: ShimState, nip: str | None = None, role: str = ROLE_BUYER
+) -> dict[str, Any]:
     """Count + total brutto (effective payment_amount) of unpaid, non-ignored,
-    non-orphan-correction invoices. Returns per-NIP breakdown plus an overall total."""
+    non-orphan-correction invoices. Returns per-NIP breakdown plus an overall total.
+
+    Defaults to payables ('buyer') — money we owe. Pass role='seller' for
+    receivables, money owed to us. There is deliberately no 'all' here: a single
+    number mixing the two directions is meaningless.
+    """
     nips_to_scan = [nip] if nip else list(state.nips)
     if nip:
         _validate_nip(state, nip)
+    if role not in (ROLE_BUYER, ROLE_SELLER):
+        raise ValueError(
+            f"role must be {ROLE_BUYER!r} (payables) or {ROLE_SELLER!r} (receivables); got {role!r}"
+        )
 
     per_nip: list[dict[str, Any]] = []
     grand_count = 0
@@ -135,6 +164,8 @@ async def unpaid_summary(state: ShimState, nip: str | None = None) -> dict[str, 
         total = 0.0
         for eff in effective:
             p = eff.parent
+            if p.role != role:
+                continue
             if p.paid or p.ignored or eff.is_orphan_correction:
                 continue
             amount_str = eff.payment_amount if eff.payment_amount is not None else eff.gross_amount
@@ -151,6 +182,8 @@ async def unpaid_summary(state: ShimState, nip: str | None = None) -> dict[str, 
         grand_total += total
 
     return {
+        "role": role,
+        "direction": "payable" if role == ROLE_BUYER else "receivable",
         "per_nip": per_nip,
         "total_unpaid_count": grand_count,
         "total_unpaid_amount": f"{grand_total:.2f}",

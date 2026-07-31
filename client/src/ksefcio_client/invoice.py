@@ -95,6 +95,23 @@ def enrich_from_xml(data: dict) -> dict:
     return data
 
 
+ROLE_SELLER = "seller"  # we issued it — a receivable
+ROLE_BUYER = "buyer"  # we received it — a payable
+
+
+def derive_role(data: dict[str, Any], nip: str) -> str:
+    """Which side of the invoice this NIP is on.
+
+    Derived rather than stored, so it needs no migration and self-corrects if an
+    invoice is re-parsed. Anything that is not demonstrably ours-as-seller counts
+    as a payable: before outbound invoicing existed every stored invoice was one,
+    and an invoice with an unparseable buyer NIP must not silently vanish from
+    the payables list.
+    """
+    seller_nip = (data.get("seller_nip") or "").strip()
+    return ROLE_SELLER if seller_nip and seller_nip == nip else ROLE_BUYER
+
+
 @dataclass
 class DecryptedInvoice:
     """One decrypted invoice with the server-side flags merged in."""
@@ -106,6 +123,12 @@ class DecryptedInvoice:
     created_at: str
     updated_at: str
     data: dict[str, Any]  # the JSON-decoded InvoiceData
+    role: str = ROLE_BUYER
+
+    @property
+    def is_receivable(self) -> bool:
+        """We issued this — someone owes us. `paid` means they have paid us."""
+        return self.role == ROLE_SELLER
 
     @classmethod
     def from_row(cls, nip: str, row: dict, decoded: dict) -> "DecryptedInvoice":
@@ -118,6 +141,7 @@ class DecryptedInvoice:
             created_at=row.get("created_at", ""),
             updated_at=row.get("updated_at", ""),
             data=decoded,
+            role=derive_role(decoded, nip),
         )
 
 
@@ -234,6 +258,7 @@ def effective_to_summary(eff: EffectiveInvoice) -> dict[str, Any]:
     d = p.data
     return {
         "nip": p.nip,
+        "role": p.role,
         "ksef_ref": p.ksef_ref,
         "invoice_number": d.get("invoice_number"),
         "issue_date": d.get("issue_date"),

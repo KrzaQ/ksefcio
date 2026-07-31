@@ -3,8 +3,23 @@ import { ref, computed } from 'vue'
 import { apiFetch } from '../api'
 import { useAuthStore } from './auth'
 import { decryptBlob, encryptBlob, arrayBufferToBase64, base64ToArrayBuffer } from '../crypto'
-import { authenticateKsef, queryKsefInvoices, downloadKsefInvoice } from '../ksef'
+import {
+  authenticateKsef,
+  queryKsefInvoices,
+  downloadKsefInvoice,
+  DEFAULT_SUBJECT_TYPES,
+  type KsefSubjectType,
+} from '../ksef'
 import { parseInvoiceXml } from '../invoiceParser'
+
+export interface SyncOptions {
+  /** Defaults to 12 months back from dateTo. */
+  dateFrom?: Date
+  /** Defaults to now. */
+  dateTo?: Date
+  /** Defaults to issued + received. */
+  subjectTypes?: KsefSubjectType[]
+}
 
 export interface Invoice {
   id: number
@@ -49,10 +64,25 @@ export interface InvoiceData {
   xml?: string  // full FA XML from KSeF
 }
 
+/** Which side of the invoice the active NIP is on. */
+export type InvoiceRole = 'seller' | 'buyer'
+
+/**
+ * Derived rather than stored, so it needs no migration of existing blobs and
+ * self-corrects if an invoice is re-parsed. Anything not demonstrably ours-as-
+ * seller counts as a payable: before outbound invoicing existed every stored
+ * invoice was one, and an invoice with an unparseable buyer NIP must not
+ * silently vanish from the payables list.
+ */
+export function deriveRole(data: InvoiceData, nip: string): InvoiceRole {
+  return data.seller_nip?.trim() && data.seller_nip.trim() === nip ? 'seller' : 'buyer'
+}
+
 export interface DecryptedInvoice extends InvoiceData {
   id: number
   ignored: boolean
   paid: boolean
+  role: InvoiceRole
   created_at: string
   updated_at: string
 }
@@ -72,6 +102,8 @@ export const useInvoicesStore = defineStore('invoices', () => {
   const showIgnored = ref(false)
   const showPaid = ref(true)
   const loading = ref(false)
+  /** Which direction the list shows: payables (received) or receivables (issued). */
+  const direction = ref<InvoiceRole>('buyer')
 
   async function decryptAll() {
     const auth = useAuthStore()
@@ -108,6 +140,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
           id: inv.id,
           ignored: inv.ignored,
           paid: inv.paid,
+          role: deriveRole(stored, auth.activeNip ?? ''),
           created_at: inv.created_at,
           updated_at: inv.updated_at,
         }
@@ -214,6 +247,25 @@ export const useInvoicesStore = defineStore('invoices', () => {
     return result
   })
 
+  /**
+   * Invoices in the currently selected direction. Everything user-facing funnels
+   * through this — including the payment basket, which must never be offered an
+   * invoice we issued ourselves.
+   */
+  const directionalInvoices = computed<EffectiveInvoice[]>(() =>
+    effectiveInvoices.value.filter(i => i.role === direction.value),
+  )
+
+  const counts = computed(() => {
+    let payable = 0
+    let receivable = 0
+    for (const i of effectiveInvoices.value) {
+      if (i.role === 'seller') receivable++
+      else payable++
+    }
+    return { payable, receivable }
+  })
+
   function expandWithCorrections(ksefRefs: string[]): string[] {
     const expanded = new Set<string>()
     for (const ref of ksefRefs) {
@@ -294,7 +346,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
 
   const syncProgress = ref('')
 
-  async function syncFromKsef(accessToken: string): Promise<number> {
+  async function syncFromKsef(accessToken: string, opts: SyncOptions = {}): Promise<number> {
     const auth = useAuthStore()
     if (!auth.activeNip || !auth.aesKey) throw new Error('No active NIP or AES key')
 
@@ -304,13 +356,19 @@ export const useInvoicesStore = defineStore('invoices', () => {
     const existingList: Invoice[] = existingRes.ok ? await existingRes.json() : []
     const existingRefs = new Set(existingList.map(i => i.ksef_ref))
 
-    // Query KSeF for invoices in the last 12 months (API allows max 3 months per query)
-    const now = new Date()
-    const yearAgo = new Date(now)
-    yearAgo.setFullYear(yearAgo.getFullYear() - 1)
+    // Default window is the last 12 months (the API allows max 3 months per query,
+    // which queryKsefInvoices chunks internally).
+    const dateTo = opts.dateTo ?? new Date()
+    const dateFrom = opts.dateFrom ?? (() => {
+      const d = new Date(dateTo)
+      d.setFullYear(d.getFullYear() - 1)
+      return d
+    })()
 
     syncProgress.value = 'Pobieranie listy faktur z KSeF...'
-    const headers = await queryKsefInvoices(accessToken, yearAgo, now)
+    const headers = await queryKsefInvoices(
+      accessToken, dateFrom, dateTo, opts.subjectTypes ?? DEFAULT_SUBJECT_TYPES,
+    )
 
     const newHeaders = headers.filter(h => !existingRefs.has(h.ksefNumber))
     if (newHeaders.length === 0) {
@@ -426,8 +484,8 @@ export const useInvoicesStore = defineStore('invoices', () => {
   }
 
   return {
-    invoices, decryptedInvoices, effectiveInvoices, decryptError,
-    showIgnored, showPaid, loading, syncProgress,
+    invoices, decryptedInvoices, effectiveInvoices, directionalInvoices, counts, decryptError,
+    showIgnored, showPaid, loading, syncProgress, direction,
     fetchInvoices, updateFlags, bulkUpdateFlags, expandWithCorrections,
     syncFromKsef, redownloadInvoice, redownloadInvoices, ensureLineItems, getInvoiceXml,
   }
