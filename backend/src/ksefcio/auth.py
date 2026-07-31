@@ -214,12 +214,16 @@ async def get_authenticated_user(request: Request, db=Depends(get_db)) -> Authen
     if abs(now - timestamp) > TIMESTAMP_TOLERANCE:
         raise HTTPException(401, "Request timestamp too old or too far in the future")
 
-    # Construct signed message: METHOD\nPATH\nTIMESTAMP
-    # Path includes query string to prevent query param tampering
+    # Construct signed message: METHOD\nPATH\nTIMESTAMP\nSHA256(BODY)
+    # Path includes query string to prevent query param tampering; the body hash
+    # covers the payload, so a signature captured for one request cannot be
+    # replayed to authenticate different content on the same path.
     path = request.url.path
     if request.url.query:
         path = f"{path}?{request.url.query}"
-    message = f"{request.method}\n{path}\n{timestamp_str}".encode()
+    # Starlette caches this, so route handlers and Pydantic parsing still see the body.
+    body_hash = hashlib.sha256(await request.body()).hexdigest()
+    message = f"{request.method}\n{path}\n{timestamp_str}\n{body_hash}".encode()
 
     # Verify signature
     signature = base64.b64decode(signature_b64)

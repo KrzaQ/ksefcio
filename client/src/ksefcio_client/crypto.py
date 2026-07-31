@@ -48,9 +48,14 @@ def load_keypair(cert_path: Path, key_path: Path, passphrase: bytes | None) -> K
     )
 
 
-def sign_request(km: KeyMaterial, method: str, path: str, ts: int) -> bytes:
-    """Sign the canonical message METHOD\\nPATH\\nTIMESTAMP that ksefcio's auth layer expects."""
-    message = f"{method}\n{path}\n{ts}".encode()
+EMPTY_BODY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+def sign_request(km: KeyMaterial, method: str, path: str, ts: int, body_sha256: str) -> bytes:
+    """Sign METHOD\\nPATH\\nTIMESTAMP\\nSHA256(BODY), the canonical message ksefcio's
+    auth layer expects. body_sha256 is lowercase hex; use EMPTY_BODY_SHA256 for
+    requests without a body."""
+    message = f"{method}\n{path}\n{ts}\n{body_sha256}".encode()
     priv = km.private_key
 
     if isinstance(priv, rsa.RSAPrivateKey):

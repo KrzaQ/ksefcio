@@ -4,6 +4,7 @@ These exercise the same primitives the frontend uses (static-static ECDH + AES-K
 RSA-OAEP, AES-GCM, ECDSA P1363) so a regression there should fail here too.
 """
 import datetime as dt
+import hashlib
 import os
 from pathlib import Path
 
@@ -131,7 +132,9 @@ def test_ec_sign_request_is_p1363_and_verifies(tmp_path):
     cert_path, key_path = _write_pair(tmp_path, priv, cert, passphrase=None)
     km = crypto.load_keypair(cert_path, key_path, passphrase=None)
 
-    sig = crypto.sign_request(km, "GET", "/api/users/me", 1700000000)
+    sig = crypto.sign_request(
+        km, "GET", "/api/users/me", 1700000000, crypto.EMPTY_BODY_SHA256
+    )
     # P-256 P1363 = 32-byte r || 32-byte s.
     assert len(sig) == 64
 
@@ -141,7 +144,7 @@ def test_ec_sign_request_is_p1363_and_verifies(tmp_path):
     from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
     priv.public_key().verify(
         encode_dss_signature(r, s),
-        b"GET\n/api/users/me\n1700000000",
+        f"GET\n/api/users/me\n1700000000\n{crypto.EMPTY_BODY_SHA256}".encode(),
         ec.ECDSA(hashes.SHA256()),
     )
 
@@ -152,13 +155,34 @@ def test_rsa_sign_request_verifies(tmp_path):
     cert_path, key_path = _write_pair(tmp_path, priv, cert, passphrase=None)
     km = crypto.load_keypair(cert_path, key_path, passphrase=None)
 
-    sig = crypto.sign_request(km, "POST", "/api/users/me/wrapped-key", 1700000000)
+    body = b'{"wrapped_aes_key":"abc"}'
+    body_hash = hashlib.sha256(body).hexdigest()
+    sig = crypto.sign_request(
+        km, "POST", "/api/users/me/wrapped-key", 1700000000, body_hash
+    )
     priv.public_key().verify(
         sig,
-        b"POST\n/api/users/me/wrapped-key\n1700000000",
+        f"POST\n/api/users/me/wrapped-key\n1700000000\n{body_hash}".encode(),
         padding.PKCS1v15(),
         hashes.SHA256(),
     )
+
+
+def test_sign_request_body_changes_signature(tmp_path):
+    """The whole point: same method/path/timestamp, different body, different signature."""
+    priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cert = _rsa_org_cert(priv)
+    cert_path, key_path = _write_pair(tmp_path, priv, cert, passphrase=None)
+    km = crypto.load_keypair(cert_path, key_path, passphrase=None)
+
+    args = (km, "POST", "/api/invoices/9910439312/FV-1", 1700000000)
+    one = crypto.sign_request(*args, hashlib.sha256(b'{"amount":"10.00"}').hexdigest())
+    two = crypto.sign_request(*args, hashlib.sha256(b'{"amount":"99999.00"}').hexdigest())
+    assert one != two
+
+
+def test_empty_body_sha256_constant():
+    assert crypto.EMPTY_BODY_SHA256 == hashlib.sha256(b"").hexdigest()
 
 
 def test_decrypt_blob_round_trip():

@@ -383,13 +383,24 @@ export async function makeNonExtractable(aesKey: CryptoKey): Promise<CryptoKey> 
 
 // --- Request signing ---
 
+/** Lowercase hex SHA-256, matching Python's hashlib.sha256(...).hexdigest(). */
+export async function sha256Hex(data: Uint8Array): Promise<string> {
+  const digest = await window.crypto.subtle.digest('SHA-256', data as BufferSource)
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 export async function signRequest(
   privateKey: CryptoKey,
   method: string,
   path: string,
   timestamp: number,
+  body: Uint8Array = new Uint8Array(),
 ): Promise<string> {
-  const message = `${method}\n${path}\n${timestamp}`
+  // METHOD\nPATH\nTIMESTAMP\nSHA256(BODY) — the body hash stops a captured
+  // signature from authenticating different content on the same path.
+  const message = `${method}\n${path}\n${timestamp}\n${await sha256Hex(body)}`
   const data = new TextEncoder().encode(message)
 
   const algo: AlgorithmIdentifier = privateKey.algorithm.name === 'ECDSA'

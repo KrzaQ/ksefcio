@@ -6,6 +6,7 @@ I/O error the connection is torn down; the next call reconnects automatically.
 """
 import asyncio
 import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,8 +100,14 @@ class AgentClient:
             aes_unwrapped=r["aes_unwrapped"],
         )
 
-    async def sign_request(self, method: str, path: str, ts: int) -> bytes:
-        r = await self._call(protocol.OP_SIGN_REQUEST, method=method, path=path, ts=ts)
+    async def sign_request(self, method: str, path: str, ts: int, body: bytes = b"") -> bytes:
+        r = await self._call(
+            protocol.OP_SIGN_REQUEST,
+            method=method,
+            path=path,
+            ts=ts,
+            body_sha256=hashlib.sha256(body).hexdigest(),
+        )
         return base64.b64decode(r["signature_b64"])
 
     async def unwrap_aes(self, wrapped: bytes) -> bool:

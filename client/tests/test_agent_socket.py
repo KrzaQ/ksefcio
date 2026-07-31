@@ -5,6 +5,7 @@ Verifies the full agent.serve() loop without spawning a subprocess.
 import asyncio
 import base64
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.keywrap import aes_key_wrap
 from cryptography.x509.oid import NameOID
@@ -139,6 +141,48 @@ async def test_full_flow_over_socket(tmp_path):
             assert resp["ok"] is True
             sig = base64.b64decode(resp["result"]["signature_b64"])
             assert len(sig) == 64
+
+            # an omitted body_sha256 means "no body", and signs as such
+            resp_explicit = await _rpc(reader, writer, {
+                "id": "7b", "op": "sign_request",
+                "method": "GET", "path": "/api/users/me", "ts": 1700000000,
+                "body_sha256": crypto.EMPTY_BODY_SHA256,
+            })
+            assert resp_explicit["ok"] is True
+
+            # a body changes the signature (ECDSA is randomized, so compare by
+            # verifying against the message rather than comparing signatures)
+            body = b'{"encrypted_blob":"AAAA"}'
+            resp_body = await _rpc(reader, writer, {
+                "id": "7c", "op": "sign_request",
+                "method": "PUT", "path": "/api/invoices/9910439312/FV-1", "ts": 1700000000,
+                "body_sha256": hashlib.sha256(body).hexdigest(),
+            })
+            assert resp_body["ok"] is True
+            sig_body = base64.b64decode(resp_body["result"]["signature_b64"])
+            r = int.from_bytes(sig_body[:32], "big")
+            s = int.from_bytes(sig_body[32:], "big")
+            expected = (
+                f"PUT\n/api/invoices/9910439312/FV-1\n1700000000\n"
+                f"{hashlib.sha256(body).hexdigest()}"
+            ).encode()
+            priv.public_key().verify(
+                encode_dss_signature(r, s), expected, ec.ECDSA(hashes.SHA256())
+            )
+
+            # a malformed body hash is rejected rather than signed blindly
+            for bad in ("not-hex", "ABCDEF" * 10, "", "a" * 63):
+                resp = await _rpc(reader, writer, {
+                    "id": "7d", "op": "sign_request",
+                    "method": "PUT", "path": "/api/x", "ts": 1700000000,
+                    "body_sha256": bad,
+                })
+                if bad == "":
+                    # Falsy: treated as absent, i.e. an empty body.
+                    assert resp["ok"] is True
+                else:
+                    assert resp["ok"] is False
+                    assert resp["error"]["code"] == protocol.ERR_BAD_REQUEST
 
             # unknown op
             resp = await _rpc(reader, writer, {"id": "8", "op": "nope"})

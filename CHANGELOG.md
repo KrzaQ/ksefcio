@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `make test-certs` generates self-signed certificates for test identities; `make test` runs backend, client and frontend suites.
 
 ### Changed
+- **Request signatures now cover the request body** (`METHOD\nPATH\nTIMESTAMP\nSHA256(BODY)`). A captured signature can no longer authenticate different content on the same path. The backend, frontend and agent must be updated together — an older `ksefcio-agent` will get 401s against a newer backend.
 - `make dev-backend` binds `0.0.0.0` so it is reachable from inside a container; override with `DEV_HOST=127.0.0.1`.
 
 ## [0.3.2] - 2026-07-31

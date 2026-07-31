@@ -42,18 +42,24 @@ class KsefcioBackend:
         parts = urlsplit(url)
         return parts.path + (f"?{parts.query}" if parts.query else "")
 
-    async def _signed_request(self, method: str, path: str) -> httpx.Response:
+    async def _signed_request(
+        self, method: str, path: str, content: bytes = b""
+    ) -> httpx.Response:
         url = f"{self.base_url}{path}"
         signed_path = self._canonical_path(url)
         ts = int(time.time())
-        signature = await self.agent.sign_request(method, signed_path, ts)
+        # Sign the exact bytes that go on the wire — building the body here rather
+        # than letting httpx serialize it is what keeps the signature honest.
+        signature = await self.agent.sign_request(method, signed_path, ts, content)
 
         headers = {
             "X-Cert": self.cert_b64,
             "X-Timestamp": str(ts),
             "X-Signature": base64.b64encode(signature).decode(),
         }
-        return await self._client.request(method, path, headers=headers)
+        if content:
+            headers["Content-Type"] = "application/json"
+        return await self._client.request(method, path, headers=headers, content=content)
 
     async def _get_json(self, path: str) -> Any:
         resp = await self._signed_request("GET", path)

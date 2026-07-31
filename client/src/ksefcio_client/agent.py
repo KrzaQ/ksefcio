@@ -4,6 +4,7 @@ import base64
 import getpass
 import logging
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -11,6 +12,8 @@ from pathlib import Path
 from ksefcio_client import crypto, protocol, socket_path
 
 log = logging.getLogger("ksefcio.agent")
+
+_HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class AgentState:
@@ -44,7 +47,16 @@ async def handle_op(state: AgentState, msg: dict) -> dict:
             return protocol.err(req_id, protocol.ERR_BAD_REQUEST, "method, path, ts required")
         if not isinstance(method, str) or not isinstance(path, str):
             return protocol.err(req_id, protocol.ERR_BAD_REQUEST, "method and path must be strings")
-        sig = crypto.sign_request(state.km, method, path, ts)
+        # Callers hash the body themselves rather than shipping it over the socket:
+        # blobs can be megabytes, and the agent has no use for the content. Absent
+        # means "no body" — a caller that forgets it on a POST gets a 401 from the
+        # server, not a signature that silently fails to cover the payload.
+        body_sha256 = msg.get("body_sha256") or crypto.EMPTY_BODY_SHA256
+        if not isinstance(body_sha256, str) or not _HEX_SHA256.fullmatch(body_sha256):
+            return protocol.err(
+                req_id, protocol.ERR_BAD_REQUEST, "body_sha256 must be 64 lowercase hex chars"
+            )
+        sig = crypto.sign_request(state.km, method, path, ts, body_sha256)
         return protocol.ok(req_id, {"signature_b64": base64.b64encode(sig).decode()})
 
     if op == protocol.OP_UNWRAP_AES:
