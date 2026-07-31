@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useEntitiesStore } from '../stores/entities'
 import {
@@ -19,6 +19,7 @@ import {
 } from '../crypto'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const entities = useEntitiesStore()
 
@@ -132,7 +133,14 @@ async function login() {
     const entityNips: string[] = existingEntity?.ksefNips ?? []
     auth.knownNips = [...new Set([...entityNips, ...serverNips])]
     auth.activeNip = auth.knownNips[0] ?? null
-    router.push('/invoices')
+    // Return to the page the guard bounced us from; only site-relative paths
+    // (a leading '/' that isn't '//', which would be protocol-relative).
+    const target = route.query.redirect
+    router.push(
+      typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')
+        ? target
+        : '/invoices',
+    )
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Nieznany błąd'
   } finally {

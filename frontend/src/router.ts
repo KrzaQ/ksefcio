@@ -11,12 +11,13 @@ export const router = createRouter({
     { path: '/invoices', name: 'invoices', component: InvoicesView },
     { path: '/settings', name: 'settings', component: SettingsView },
     { path: '/', redirect: '/invoices' },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
 router.beforeEach((to) => {
   const auth = useAuthStore()
   if (to.name !== 'login' && !auth.isAuthenticated) {
-    return { name: 'login' }
+    return { name: 'login', query: { redirect: to.fullPath } }
   }
 })
