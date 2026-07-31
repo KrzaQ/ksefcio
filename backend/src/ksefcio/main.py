@@ -173,11 +173,20 @@ class SPAStaticFiles(StaticFiles):
 
     async def get_response(self, path: str, scope):
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
             if exc.status_code != 404 or path.startswith(("api/", "assets/")):
                 raise
-            return await super().get_response("index.html", scope)
+            response = await super().get_response("index.html", scope)
+
+        if path.startswith("assets/"):
+            # Vite content-hashes these, so a given URL never changes meaning.
+            response.headers["cache-control"] = "public, max-age=31536000, immutable"
+        else:
+            # index.html names the hashed bundles: a cached shell pins the whole app
+            # to an old version, which looks like a deploy that silently did nothing.
+            response.headers["cache-control"] = "no-cache"
+        return response
 
 
 STATIC_DIR = Path(__file__).parent / "static"
