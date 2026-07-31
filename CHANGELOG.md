@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-05-12
+
+### Added
+- Local credential agent (`client/`) — holds the KSeF private key and AES key in memory and exposes crypto ops (identity, sign_request, unwrap_aes, decrypt) over a Unix socket at `$XDG_RUNTIME_DIR/ksefcio-agent.sock`. Supports both EC (static-static ECDH + AES-KW, ECDSA P1363) and RSA (RSA-OAEP unwrap, PKCS1v15 sign) paths. Runs foreground by default; `--daemon` double-forks after passphrase entry.
+- MCP shim (`ksefcio-mcp`) — stdio MCP server that talks to the ksefcio backend over HTTP and routes all crypto through the local agent. Read-only tools: `list_entities`, `list_invoices`, `get_invoice`, `unpaid_summary`. Corrections (KOR) are folded into their parents the same way the frontend does it, with defensive re-extraction of critical fields from the embedded FA(3) XML when stored JSON is stale.
+
 ## [0.2.0] - 2026-04-15
 
 ### Added
@@ -32,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KrzaQ/ksefcio/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KrzaQ/ksefcio/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/KrzaQ/ksefcio/releases/tag/v0.1.0
