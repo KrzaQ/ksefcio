@@ -319,6 +319,8 @@ These become relevant later, when step 5 needs write permission:
 
 - Does KSeF reject duplicate invoice numbers for the same seller? Determines
   whether numbering discipline is enforced or entirely ours.
-- Are all three series (`FV`, `FV HR`, `PZ`) on the one JDG NIP, or is `PZ` on a
-  different entity? Affects nothing structurally — derivation is per-NIP either
-  way — but worth knowing for test data.
+Settled:
+
+- All three series (`FV`, `FV HR`, `PZ`) live on the one JDG NIP. So series
+  derivation must distinguish them by pattern within a single NIP's invoice list
+  — the NIP alone never disambiguates, and test data needs all three coexisting.
