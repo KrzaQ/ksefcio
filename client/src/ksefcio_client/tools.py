@@ -1,7 +1,9 @@
 """MCP tool implementations. Stateless functions that operate on a ShimState."""
 import asyncio
+import base64
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,7 +33,6 @@ class ShimState:
 
 
 async def _decrypt_one(state: ShimState, nip: str, row: dict) -> DecryptedInvoice | None:
-    import base64
     blob = base64.b64decode(row["encrypted_blob"])
     try:
         plaintext = await state.agent.decrypt(blob)
@@ -133,6 +134,77 @@ async def get_invoice(state: ShimState, nip: str, ksef_ref: str) -> dict[str, An
                     "parent": effective_to_detail(eff),
                 }
     raise ValueError(f"invoice {ksef_ref!r} not found for NIP {nip}")
+
+
+# --- Drafts ---
+#
+# The agent creates drafts; it cannot send them. Acceptance happens in the
+# browser, where a human reads the rendered document and clicks. That split is
+# the whole safety story: an invoice in KSeF cannot be deleted, only corrected
+# by a korekta that is itself a permanent public record.
+
+
+def _draft_summary(draft_id: str, row: dict, decoded: dict) -> dict[str, Any]:
+    """Headline fields for listing. Derived from the stored XML by the reviewer,
+    not asserted here — this is only enough to tell drafts apart in a list."""
+    return {
+        "draft_id": draft_id,
+        "note": decoded.get("note"),
+        "created_at": row.get("created_at", ""),
+        "xml_bytes": len(decoded.get("xml") or ""),
+    }
+
+
+async def create_draft(
+    state: ShimState, nip: str, xml: str, note: str | None = None
+) -> dict[str, Any]:
+    """Store an FA(3) invoice as a draft awaiting review in the web UI."""
+    _validate_nip(state, nip)
+    if not xml or not xml.strip():
+        raise ValueError("xml must not be empty")
+
+    payload: dict[str, Any] = {"xml": xml}
+    if note:
+        payload["note"] = note
+
+    draft_id = str(uuid.uuid4())
+    blob = await state.agent.encrypt(json.dumps(payload).encode())
+    await state.backend.put_draft(nip, draft_id, blob)
+    return {
+        "draft_id": draft_id,
+        "nip": nip,
+        "status": "awaiting review",
+        "next_step": (
+            "Open ksefcio in a browser, review the rendered invoice under Szkice, "
+            "and accept or reject it. This tool cannot send it to KSeF."
+        ),
+    }
+
+
+async def list_drafts(state: ShimState, nip: str) -> dict[str, Any]:
+    """Drafts awaiting review for a NIP."""
+    _validate_nip(state, nip)
+    rows = await state.backend.list_drafts(nip)
+
+    drafts = []
+    for row in rows:
+        blob = base64.b64decode(row["encrypted_blob"])
+        try:
+            decoded = json.loads(await state.agent.decrypt(blob))
+        except Exception as e:
+            log.warning("decrypt/parse failed for draft %s: %s", row.get("draft_id"), e)
+            continue
+        drafts.append(_draft_summary(row["draft_id"], row, decoded))
+
+    return {"nip": nip, "count": len(drafts), "drafts": drafts}
+
+
+async def delete_draft(state: ShimState, nip: str, draft_id: str) -> dict[str, Any]:
+    """Discard a draft. Only ever removes a pending draft — nothing that reached
+    KSeF can be deleted this way, or at all."""
+    _validate_nip(state, nip)
+    await state.backend.delete_draft(nip, draft_id)
+    return {"draft_id": draft_id, "deleted": True}
 
 
 async def unpaid_summary(

@@ -3,12 +3,19 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useInvoicesStore, type DecryptedInvoice, type EffectiveInvoice } from '../stores/invoices'
 import { useAuthStore } from '../stores/auth'
 import { useEntitiesStore } from '../stores/entities'
+import { useDraftsStore } from '../stores/drafts'
 import { authenticateKsef } from '../ksef'
 import { generateTransferFiles, downloadFile, cleanAccount } from '../transferGenerator'
+import DraftsPanel from '../components/DraftsPanel.vue'
 
 const store = useInvoicesStore()
 const auth = useAuthStore()
 const entities = useEntitiesStore()
+const drafts = useDraftsStore()
+
+/** Drafts share the tab bar with the two invoice directions but are a different
+ *  kind of thing, so they get their own state rather than a third direction. */
+const tab = ref<'invoices' | 'drafts'>('invoices')
 
 type SortKey = 'issue_date' | 'seller_name' | 'gross_amount'
 const sortKey = ref<SortKey>('issue_date')
@@ -27,6 +34,7 @@ onMounted(() => {
     nipInput.value = auth.identity
   }
   store.fetchInvoices()
+  drafts.fetchDrafts()
 })
 
 watch(() => auth.activeNip, () => {
@@ -375,23 +383,34 @@ async function doSync(nip: string) {
 
     <div class="flex items-center gap-2 mb-4 border-b border-gray-700">
       <button
-        @click="store.direction = 'buyer'"
-        :class="['px-4 py-2 text-sm border-b-2 -mb-px', store.direction === 'buyer'
+        @click="tab = 'invoices'; store.direction = 'buyer'"
+        :class="['px-4 py-2 text-sm border-b-2 -mb-px', tab === 'invoices' && store.direction === 'buyer'
           ? 'border-amber-500 text-amber-400'
           : 'border-transparent text-gray-500 hover:text-gray-300']"
       >
         Zobowiązania <span class="text-xs text-gray-600">({{ store.counts.payable }})</span>
       </button>
       <button
-        @click="store.direction = 'seller'"
-        :class="['px-4 py-2 text-sm border-b-2 -mb-px', store.direction === 'seller'
+        @click="tab = 'invoices'; store.direction = 'seller'"
+        :class="['px-4 py-2 text-sm border-b-2 -mb-px', tab === 'invoices' && store.direction === 'seller'
           ? 'border-amber-500 text-amber-400'
           : 'border-transparent text-gray-500 hover:text-gray-300']"
       >
         Należności <span class="text-xs text-gray-600">({{ store.counts.receivable }})</span>
       </button>
+      <button
+        @click="tab = 'drafts'"
+        :class="['px-4 py-2 text-sm border-b-2 -mb-px', tab === 'drafts'
+          ? 'border-amber-500 text-amber-400'
+          : 'border-transparent text-gray-500 hover:text-gray-300']"
+      >
+        Szkice <span class="text-xs text-gray-600">({{ drafts.count }})</span>
+      </button>
     </div>
 
+    <DraftsPanel v-if="tab === 'drafts'" />
+
+    <template v-else>
     <div class="flex items-center gap-4 mb-4 text-sm text-gray-400">
       <label class="flex items-center gap-1.5">
         <input type="checkbox" v-model="store.showPaid" />
@@ -668,5 +687,6 @@ async function doSync(nip: string) {
         </template>
       </tbody>
     </table>
+    </template>
   </div>
 </template>

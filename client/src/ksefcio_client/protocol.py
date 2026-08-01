@@ -6,6 +6,7 @@ OP_IDENTITY = "identity"
 OP_SIGN_REQUEST = "sign_request"
 OP_UNWRAP_AES = "unwrap_aes"
 OP_DECRYPT = "decrypt"
+OP_ENCRYPT = "encrypt"
 
 ERR_BAD_REQUEST = "bad_request"
 ERR_UNKNOWN_OP = "unknown_op"
@@ -13,6 +14,7 @@ ERR_NOT_READY = "not_ready"
 ERR_UNWRAP_FAILED = "unwrap_failed"
 ERR_AES_MISMATCH = "aes_already_set_mismatch"
 ERR_DECRYPT_FAILED = "decrypt_failed"
+ERR_ENCRYPT_FAILED = "encrypt_failed"
 ERR_INTERNAL = "internal_error"
 
 # Hard cap on a single NDJSON line. Encrypted invoice blobs are small XML;

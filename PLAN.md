@@ -151,16 +151,32 @@ Landed:
   one number spanning both directions is meaningless.
 - Sync date range is configurable in the UI; empty keeps the old 12-month window.
 
-### 3. Drafts
+### 3. Drafts ✅ done
 
-- `OP_ENCRYPT` in `client/src/ksefcio_client/protocol.py` + `agent_client.py`.
-  The agent is decrypt-only today; it holds the AES key so it must encrypt.
-- POST/DELETE in `KsefcioBackend` (GET-only today).
-- `drafts` table and backend CRUD.
-- Fourth tab in the invoice UI, reusing `invoiceParser.ts` for rendering.
+- `OP_ENCRYPT` in the agent (it holds the AES key, so it is the only process
+  that can produce a blob the browser will later be able to read).
+- `PUT`/`DELETE` in `KsefcioBackend`, `drafts` table, backend CRUD.
+- MCP `create_draft` / `list_drafts` / `delete_draft`. There is deliberately no
+  send tool — acceptance happens in the browser.
+- Szkice tab in the invoice UI, rendering through `invoiceParser.ts`.
 
 No agent involvement in review — the browser decrypts drafts with the AES key it
 already unwraps at login. Review works from any device.
+
+`examples/sample-fa3.xml` is a hand-written FA(3) invoice used to exercise the
+pipeline before the generator exists. Its namespace URI has **not** been checked
+against the official XSD; the parser is namespace-agnostic so nothing depends on
+it yet, but confirm it in step 4.
+
+Acceptance currently only deletes the draft — the KSeF upload is step 5, and the
+UI says so rather than implying an invoice was issued.
+
+Two things found while building this:
+
+- `invoiceParser.ts` swaps `P_1`/`P_2` between FA(2) and FA(3). A sample labelled
+  FA(2) with FA(3) field order renders the issue date as the invoice number.
+- `getElementsByTagNameNS('*', …)`, which the parser relies on, is unimplemented
+  in happy-dom and silently returns nothing. Frontend DOM tests use jsdom.
 
 ### 4. FA(3) generation
 

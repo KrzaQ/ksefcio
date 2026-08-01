@@ -1,4 +1,5 @@
 import hashlib
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,6 +92,13 @@ def unwrap_aes_key(km: KeyMaterial, wrapped: bytes) -> bytes:
         return aes_key_unwrap(wrapping_key, wrapped)
 
     raise AssertionError("unreachable")
+
+
+def encrypt_blob(aes_key: bytes, plaintext: bytes) -> bytes:
+    """Inverse of decrypt_blob: 12-byte random IV prefixed to the AES-GCM
+    ciphertext, matching what the frontend's encryptBlob produces."""
+    iv = os.urandom(12)
+    return iv + AESGCM(aes_key).encrypt(iv, plaintext, associated_data=None)
 
 
 def decrypt_blob(aes_key: bytes, blob: bytes) -> bytes:

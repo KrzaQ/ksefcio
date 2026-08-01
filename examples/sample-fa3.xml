@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hand-written FA(3) sample used to exercise the draft pipeline before the
+  generator exists (PLAN.md step 4). Uses the fake test identities, so it is safe
+  to push at the KSeF test environment and meaningless anywhere else.
+
+  The namespace URI here has NOT been checked against the official FA(3) XSD —
+  ksefcio's parser is namespace-agnostic, so nothing in the app depends on it.
+  Confirm it against the schema before the generator starts emitting it.
+-->
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaFa>2026-08-01T10:00:00Z</DataWytworzeniaFa>
+    <SystemInfo>ksefcio</SystemInfo>
+  </Naglowek>
+  <Podmiot1>
+    <DaneIdentyfikacyjne>
+      <NIP>9910439312</NIP>
+      <Nazwa>Marek Wisniewski - Uslugi Informatyczne</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Sosnowa 14/3</AdresL1>
+      <AdresL2>30-215 Krakow</AdresL2>
+    </Adres>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne>
+      <NIP>9938949317</NIP>
+      <Nazwa>Borowik Trading sp. z o.o.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Lipowa 8</AdresL1>
+      <AdresL2>61-108 Poznan</AdresL2>
+    </Adres>
+  </Podmiot2>
+  <Fa>
+    <KodWaluty>PLN</KodWaluty>
+    <!-- FA(3): P_1 is the issue date, P_2 the invoice number (swapped vs FA(2)). -->
+    <P_1>2026-08-01</P_1>
+    <P_2>FV 8/2026</P_2>
+    <P_13_1>4000.00</P_13_1>
+    <P_14_1>920.00</P_14_1>
+    <P_15>4920.00</P_15>
+    <Adnotacje>
+      <P_16>2</P_16>
+      <P_17>2</P_17>
+      <P_18>2</P_18>
+      <P_18A>2</P_18A>
+    </Adnotacje>
+    <RodzajFaktury>VAT</RodzajFaktury>
+    <FaWiersz>
+      <NrWierszaFa>1</NrWierszaFa>
+      <P_7>Uslugi programistyczne - sierpien 2026</P_7>
+      <P_8A>godz.</P_8A>
+      <P_8B>40</P_8B>
+      <P_9A>100.00</P_9A>
+      <P_11>4000.00</P_11>
+      <P_12>23</P_12>
+    </FaWiersz>
+    <Platnosc>
+      <TerminPlatnosci>
+        <Termin>2026-08-15</Termin>
+      </TerminPlatnosci>
+      <RachunekBankowy>
+        <NrRB>61109010140000071219812874</NrRB>
+      </RachunekBankowy>
+    </Platnosc>
+  </Fa>
+</Faktura>

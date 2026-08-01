@@ -118,3 +118,9 @@ class AgentClient:
     async def decrypt(self, blob: bytes) -> bytes:
         r = await self._call(protocol.OP_DECRYPT, blob_b64=base64.b64encode(blob).decode())
         return base64.b64decode(r["plaintext_b64"])
+
+    async def encrypt(self, plaintext: bytes) -> bytes:
+        r = await self._call(
+            protocol.OP_ENCRYPT, plaintext_b64=base64.b64encode(plaintext).decode()
+        )
+        return base64.b64decode(r["blob_b64"])

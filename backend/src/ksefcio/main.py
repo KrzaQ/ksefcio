@@ -18,13 +18,16 @@ from ksefcio.auth import (
     get_authenticated_user,
 )
 from ksefcio.db import (
+    delete_draft,
     get_db,
+    get_drafts,
     get_invoices,
     get_user,
     get_user_nips,
     init_db,
     update_invoice_flags,
     update_wrapped_key,
+    upsert_draft,
     upsert_invoice,
 )
 from ksefcio.ksef_auth import router as ksef_auth_router
@@ -174,6 +177,77 @@ async def patch_invoice(
 ):
     validate_nip(nip)
     await update_invoice_flags(db, user.identity, nip, ksef_ref, req.ignored, req.paid)
+    return {"ok": True}
+
+
+# --- Draft endpoints ---
+#
+# Outbound invoices awaiting review. The server sees only opaque blobs, exactly
+# as with invoices; there is no status column because existence is the state.
+
+
+class DraftUpsert(BaseModel):
+    encrypted_blob: str  # base64
+
+
+# Draft IDs are chosen by the client (a UUID in practice). Constrain the shape so
+# one cannot smuggle path separators through the {draft_id:path} converter.
+DRAFT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def validate_draft_id(draft_id: str) -> str:
+    if not DRAFT_ID_PATTERN.match(draft_id):
+        raise HTTPException(400, "draft_id must be 1-128 chars of [A-Za-z0-9._-]")
+    return draft_id
+
+
+@app.get("/api/drafts/{nip}")
+async def list_drafts(
+    nip: str,
+    user: AuthenticatedUser = Depends(get_authenticated_user),
+    db=Depends(get_db),
+):
+    validate_nip(nip)
+    drafts = await get_drafts(db, user.identity, nip)
+    return [
+        {
+            "id": d["id"],
+            "draft_id": d["draft_id"],
+            "encrypted_blob": base64.b64encode(d["encrypted_blob"]).decode(),
+            "created_at": d["created_at"],
+            "updated_at": d["updated_at"],
+        }
+        for d in drafts
+    ]
+
+
+@app.put("/api/drafts/{nip}/{draft_id}")
+async def upsert_draft_endpoint(
+    nip: str,
+    draft_id: str,
+    req: DraftUpsert,
+    user: AuthenticatedUser = Depends(get_authenticated_user),
+    db=Depends(get_db),
+):
+    validate_nip(nip)
+    validate_draft_id(draft_id)
+    draft = await upsert_draft(
+        db, user.identity, nip, draft_id, base64.b64decode(req.encrypted_blob)
+    )
+    return {"draft_id": draft["draft_id"], "created_at": draft["created_at"]}
+
+
+@app.delete("/api/drafts/{nip}/{draft_id}")
+async def delete_draft_endpoint(
+    nip: str,
+    draft_id: str,
+    user: AuthenticatedUser = Depends(get_authenticated_user),
+    db=Depends(get_db),
+):
+    validate_nip(nip)
+    validate_draft_id(draft_id)
+    if not await delete_draft(db, user.identity, nip, draft_id):
+        raise HTTPException(404, "Draft not found")
     return {"ok": True}
 
 

@@ -94,6 +94,23 @@ async def handle_op(state: AgentState, msg: dict) -> dict:
             return protocol.err(req_id, protocol.ERR_DECRYPT_FAILED, str(e))
         return protocol.ok(req_id, {"plaintext_b64": base64.b64encode(plaintext).decode()})
 
+    if op == protocol.OP_ENCRYPT:
+        # Needed so the MCP shim can store drafts: the agent holds the AES key,
+        # so it is the only process that can produce a blob the browser will
+        # later be able to read.
+        if state.aes_key is None:
+            return protocol.err(req_id, protocol.ERR_NOT_READY,
+                                "AES key not unwrapped yet; call unwrap_aes first")
+        try:
+            plaintext = base64.b64decode(msg["plaintext_b64"], validate=True)
+        except (KeyError, ValueError):
+            return protocol.err(req_id, protocol.ERR_BAD_REQUEST, "plaintext_b64 (base64) required")
+        try:
+            blob = crypto.encrypt_blob(state.aes_key, plaintext)
+        except Exception as e:
+            return protocol.err(req_id, protocol.ERR_ENCRYPT_FAILED, str(e))
+        return protocol.ok(req_id, {"blob_b64": base64.b64encode(blob).decode()})
+
     return protocol.err(req_id, protocol.ERR_UNKNOWN_OP, f"unknown op: {op!r}")
 
 

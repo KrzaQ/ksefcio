@@ -184,6 +184,32 @@ async def test_full_flow_over_socket(tmp_path):
                     assert resp["ok"] is False
                     assert resp["error"]["code"] == protocol.ERR_BAD_REQUEST
 
+            # encrypt round-trips through decrypt, and uses a fresh IV each time
+            plain = b"<Faktura>draft</Faktura>"
+            resp_enc = await _rpc(reader, writer, {
+                "id": "7e", "op": "encrypt",
+                "plaintext_b64": base64.b64encode(plain).decode(),
+            })
+            assert resp_enc["ok"] is True
+            blob_a = base64.b64decode(resp_enc["result"]["blob_b64"])
+            resp_enc2 = await _rpc(reader, writer, {
+                "id": "7f", "op": "encrypt",
+                "plaintext_b64": base64.b64encode(plain).decode(),
+            })
+            blob_b = base64.b64decode(resp_enc2["result"]["blob_b64"])
+            assert blob_a != blob_b, "IV must not repeat across encryptions"
+
+            resp = await _rpc(reader, writer, {
+                "id": "7g", "op": "decrypt",
+                "blob_b64": base64.b64encode(blob_a).decode(),
+            })
+            assert base64.b64decode(resp["result"]["plaintext_b64"]) == plain
+
+            # encrypt rejects a malformed payload rather than storing garbage
+            resp = await _rpc(reader, writer, {"id": "7h", "op": "encrypt"})
+            assert resp["ok"] is False
+            assert resp["error"]["code"] == protocol.ERR_BAD_REQUEST
+
             # unknown op
             resp = await _rpc(reader, writer, {"id": "8", "op": "nope"})
             assert resp["ok"] is False

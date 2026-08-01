@@ -123,6 +123,51 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         """
         return await tools.unpaid_summary(state, nip, role)
 
+    @mcp.tool()
+    async def create_draft(nip: str, xml: str, note: str | None = None) -> dict[str, Any]:
+        """Store an FA(3) invoice as a draft for the user to review in the web UI.
+
+        This does NOT send anything to KSeF and cannot be made to. The draft sits
+        encrypted on the server until the user opens ksefcio, reads the rendered
+        invoice, and accepts or rejects it themselves. Say so when reporting back:
+        the invoice has not been issued, and it will not be until they act.
+
+        Args:
+            nip: 10-digit Polish tax ID to file the draft under. Must be one of
+                list_entities().nips.
+            xml: the complete FA(3) invoice XML. This is what gets rendered for
+                review and, on acceptance, what gets sent verbatim — so it must
+                be the finished document, not a sketch.
+            note: optional short explanation of what this draft is and where the
+                numbers came from. Shown next to the invoice during review.
+
+        Returns the draft_id, which list_drafts and delete_draft take.
+        """
+        return await tools.create_draft(state, nip, xml, note)
+
+    @mcp.tool()
+    async def list_drafts(nip: str) -> dict[str, Any]:
+        """Drafts awaiting the user's review for a NIP.
+
+        Args:
+            nip: 10-digit Polish tax ID.
+        """
+        return await tools.list_drafts(state, nip)
+
+    @mcp.tool()
+    async def delete_draft(nip: str, draft_id: str) -> dict[str, Any]:
+        """Discard a draft awaiting review.
+
+        Only removes a pending draft. Nothing that has reached KSeF can be deleted
+        by this or any other means — issued invoices are corrected with a korekta,
+        never withdrawn.
+
+        Args:
+            nip: 10-digit Polish tax ID.
+            draft_id: as returned by create_draft or list_drafts.
+        """
+        return await tools.delete_draft(state, nip, draft_id)
+
     return mcp
 
 

@@ -1,10 +1,11 @@
 """Async HTTP client for the ksefcio backend.
 
 Every request is signed via the local agent (which holds the private key).
-The signed message is METHOD\\nPATH[?QUERY]\\nTIMESTAMP — must match
-backend/src/ksefcio/auth.py exactly.
+The signed message is METHOD\\nPATH[?QUERY]\\nTIMESTAMP\\nSHA256(BODY) — must
+match backend/src/ksefcio/auth.py exactly.
 """
 import base64
+import json
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -70,6 +71,33 @@ class KsefcioBackend:
     async def get_me(self) -> dict:
         """Returns {identity, name, has_wrapped_key, wrapped_aes_key, cert_fingerprint, nips}."""
         return await self._get_json("/api/users/me")
+
+    async def _send_json(self, method: str, path: str, payload: Any) -> Any:
+        content = json.dumps(payload, separators=(",", ":")).encode()
+        resp = await self._signed_request(method, path, content)
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        return resp.json()
+
+    async def _delete(self, path: str) -> Any:
+        resp = await self._signed_request("DELETE", path)
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        return resp.json()
+
+    async def list_drafts(self, nip: str) -> list[dict]:
+        """Returns drafts with encrypted_blob (base64), newest first."""
+        return await self._get_json(f"/api/drafts/{nip}")
+
+    async def put_draft(self, nip: str, draft_id: str, encrypted_blob: bytes) -> dict:
+        return await self._send_json(
+            "PUT",
+            f"/api/drafts/{nip}/{draft_id}",
+            {"encrypted_blob": base64.b64encode(encrypted_blob).decode()},
+        )
+
+    async def delete_draft(self, nip: str, draft_id: str) -> dict:
+        return await self._delete(f"/api/drafts/{nip}/{draft_id}")
 
     async def list_invoices(self, nip: str, include_ignored: bool = True) -> list[dict]:
         """Returns invoices with encrypted_blob (base64). include_ignored=True by default —
