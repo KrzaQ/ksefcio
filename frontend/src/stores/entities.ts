@@ -7,7 +7,7 @@ export interface Entity {
   certPem: string   // PEM certificate
   keyPem: string    // Encrypted PKCS#8 PEM (password-protected)
   ksefNips?: string[]  // Verified KSeF NIPs (persisted across sessions)
-  nipSettings?: Record<string, { bankAccount?: string }>
+  nipSettings?: Record<string, { bankAccount?: string; lastSyncedAt?: string }>
 }
 
 const STORAGE_KEY = 'ksefcio-entities'
@@ -80,9 +80,23 @@ export const useEntitiesStore = defineStore('entities', () => {
     entity.nipSettings[nip].bankAccount = account
   }
 
+  /** ISO timestamp of the last successful KSeF sync for this NIP, if any. */
+  function getNipLastSyncedAt(nip: string): string | undefined {
+    return getActive()?.nipSettings?.[nip]?.lastSyncedAt
+  }
+
+  function setNipLastSyncedAt(nip: string, when: string) {
+    const entity = getActive()
+    if (!entity) return
+    if (!entity.nipSettings) entity.nipSettings = {}
+    if (!entity.nipSettings[nip]) entity.nipSettings[nip] = {}
+    entity.nipSettings[nip].lastSyncedAt = when
+  }
+
   return {
     entities, activeIdentity, transferTitleTemplate,
     addEntity, removeEntity, getActive,
     getNipBankAccount, setNipBankAccount,
+    getNipLastSyncedAt, setNipLastSyncedAt,
   }
 })

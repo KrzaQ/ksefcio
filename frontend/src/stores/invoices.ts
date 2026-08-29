@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { apiFetch } from '../api'
 import { useAuthStore } from './auth'
+import { useEntitiesStore } from './entities'
 import { decryptBlob, encryptBlob, arrayBufferToBase64, base64ToArrayBuffer } from '../crypto'
 import {
   authenticateKsef,
@@ -12,13 +13,49 @@ import {
 } from '../ksef'
 import { parseInvoiceXml } from '../invoiceParser'
 
+/** Days of re-checked overlap when resuming a sync, for late-arriving invoices. */
+const SYNC_OVERLAP_DAYS = 7
+
 export interface SyncOptions {
-  /** Defaults to 12 months back from dateTo. */
+  /** Defaults to resuming from the last sync, or 12 months back on the first. */
   dateFrom?: Date
   /** Defaults to now. */
   dateTo?: Date
   /** Defaults to issued + received. */
   subjectTypes?: KsefSubjectType[]
+}
+
+/**
+ * Which window to ask KSeF about.
+ *
+ * KSeF allows only 20 metadata queries per hour, and the sweep costs one request
+ * per 3-month chunk per subject type — so a 12-month sweep of both directions
+ * burns 8 of those 20, and a few repeat syncs lock you out for the rest of the
+ * hour. After the first sync there is no reason to re-ask about months already
+ * seen: resume from the last one, less a week of overlap for invoices that land
+ * late. An explicit range always wins, so a full re-sweep stays available.
+ */
+export function resolveSyncWindow(
+  opts: SyncOptions,
+  lastSyncedAt: string | undefined,
+  now: Date,
+): { dateFrom: Date; dateTo: Date } {
+  const dateTo = opts.dateTo ?? now
+  if (opts.dateFrom) return { dateFrom: opts.dateFrom, dateTo }
+
+  if (lastSyncedAt) {
+    const resume = new Date(lastSyncedAt)
+    if (!isNaN(resume.getTime())) {
+      resume.setDate(resume.getDate() - SYNC_OVERLAP_DAYS)
+      // A watermark ahead of dateTo (clock skew, or an explicit earlier dateTo)
+      // would produce an inverted range that KSeF rejects.
+      if (resume < dateTo) return { dateFrom: resume, dateTo }
+    }
+  }
+
+  const yearBack = new Date(dateTo)
+  yearBack.setFullYear(yearBack.getFullYear() - 1)
+  return { dateFrom: yearBack, dateTo }
 }
 
 export interface Invoice {
@@ -356,19 +393,18 @@ export const useInvoicesStore = defineStore('invoices', () => {
     const existingList: Invoice[] = existingRes.ok ? await existingRes.json() : []
     const existingRefs = new Set(existingList.map(i => i.ksef_ref))
 
-    // Default window is the last 12 months (the API allows max 3 months per query,
-    // which queryKsefInvoices chunks internally).
-    const dateTo = opts.dateTo ?? new Date()
-    const dateFrom = opts.dateFrom ?? (() => {
-      const d = new Date(dateTo)
-      d.setFullYear(d.getFullYear() - 1)
-      return d
-    })()
+    const entities = useEntitiesStore()
+    const { dateFrom, dateTo } = resolveSyncWindow(
+      opts, entities.getNipLastSyncedAt(auth.activeNip), new Date(),
+    )
 
     syncProgress.value = 'Pobieranie listy faktur z KSeF...'
     const headers = await queryKsefInvoices(
       accessToken, dateFrom, dateTo, opts.subjectTypes ?? DEFAULT_SUBJECT_TYPES,
     )
+    // Only after the query succeeds: a failed sweep must not advance the
+    // watermark past months we never actually looked at.
+    entities.setNipLastSyncedAt(auth.activeNip!, dateTo.toISOString())
 
     const newHeaders = headers.filter(h => !existingRefs.has(h.ksefNumber))
     if (newHeaders.length === 0) {

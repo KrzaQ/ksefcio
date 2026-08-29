@@ -2,6 +2,26 @@ import { apiFetch } from './api'
 import { useAuthStore } from './stores/auth'
 import { signDigest, base64ToArrayBuffer } from './crypto'
 
+// KSeF enforces two limits, and only one of them is worth code here:
+//
+//   8 requests/second  — a burst problem, fixed by spacing requests out.
+//   20 requests/hour   — a budget problem on invoices/query/metadata, fixed by
+//                        making fewer requests (see syncFromKsef), not by
+//                        retrying. Retrying spends the very thing that ran out.
+//
+// So: pace, and let a 429 surface with KSeF's own message, which already says
+// how long to wait.
+const MIN_REQUEST_INTERVAL_MS = 150
+
+let lastRequestAt = 0
+
+async function ksefFetch(path: string, init: RequestInit): Promise<Response> {
+  const wait = lastRequestAt + MIN_REQUEST_INTERVAL_MS - Date.now()
+  if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
+  lastRequestAt = Date.now()
+  return apiFetch(path, init)
+}
+
 export interface KsefInvoiceHeader {
   ksefNumber: string
   invoiceNumber: string
@@ -68,7 +88,7 @@ export async function queryKsefInvoices(
       let pageOffset = 0
 
       while (true) {
-        const res = await apiFetch(
+        const res = await ksefFetch(
           `/api/ksef/invoices/query/metadata?pageSize=${pageSize}&pageOffset=${pageOffset}&sortOrder=Desc`,
           {
             method: 'POST',
@@ -121,7 +141,7 @@ export async function downloadKsefInvoice(
   ksefRef: string,
   accessToken: string,
 ): Promise<string> {
-  const res = await apiFetch(`/api/ksef/invoices/ksef/${ksefRef}`, {
+  const res = await ksefFetch(`/api/ksef/invoices/ksef/${ksefRef}`, {
     headers: {
       'Accept': 'application/xml',
       'Authorization': `Bearer ${accessToken}`,
