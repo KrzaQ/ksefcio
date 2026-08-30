@@ -146,6 +146,94 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         return await tools.create_draft(state, nip, xml, note)
 
     @mcp.tool()
+    async def list_invoice_series(nip: str) -> dict[str, Any]:
+        """Numbering series in use for a NIP, discovered from invoices already issued.
+
+        Nothing is configured anywhere — this reads the numbers KSeF already holds,
+        so it also picks up series issued by other software. Digit runs are shown
+        collapsed to '#', e.g. "FV #/#" for "FV 12/2026".
+
+        Args:
+            nip: 10-digit Polish tax ID.
+        """
+        return await tools.list_invoice_series(state, nip)
+
+    @mcp.tool()
+    async def next_invoice_number(nip: str, template: str, year: int | None = None) -> dict[str, Any]:
+        """The next free number in a series.
+
+        Derived from what KSeF already holds rather than a stored counter, so it
+        stays correct even when invoices are issued from other software. Pending
+        drafts count as used.
+
+        Args:
+            nip: 10-digit Polish tax ID.
+            template: e.g. "FV {n}/{yyyy}", "FV HR/{yyyy}/{n:04d}", "PZ {n}/{yyyy}".
+                Placeholders: {n} counter (optionally zero-padded as {n:04d}),
+                {yyyy}, {yy}, {mm}.
+            year: defaults to the current year. Counters restart per year, so this
+                selects which year's sequence to continue.
+        """
+        return await tools.next_invoice_number(state, nip, template, year)
+
+    @mcp.tool()
+    async def create_invoice(
+        nip: str,
+        buyer: dict[str, Any],
+        lines: list[dict[str, Any]],
+        seller: dict[str, Any] | None = None,
+        number: str | None = None,
+        number_template: str | None = None,
+        issue_date: str | None = None,
+        sale_date: str | None = None,
+        due_date: str | None = None,
+        bank_account: str | None = None,
+        payment_method: str | None = "6",
+        buyer_reference: str | None = None,
+        currency: str = "PLN",
+        total_due: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """Build an FA(3) invoice and store it as a draft for the user to review.
+
+        This does NOT send anything to KSeF and cannot be made to. The invoice is
+        validated against the FA(3) schema here, so a structural problem surfaces
+        now rather than as a rejection later — but it still only becomes a real
+        invoice when the user accepts it in the browser. Say so when reporting
+        back: nothing has been issued yet.
+
+        Args:
+            nip: 10-digit Polish tax ID to issue under. Must be one of
+                list_entities().nips.
+            buyer: {nip, name, address_line1, address_line2?, country?}.
+            lines: list of {name, quantity, unit_price_net, vat_rate?, unit?,
+                net_amount?}. vat_rate is the FA(3) code as a string — "23"
+                (default), "8", "5", "0 KR", "zw", "oo" and so on, not a number.
+                net_amount defaults to quantity x unit_price_net; pass it only
+                when a discount makes it differ.
+            seller: same shape as buyer. Required, because the address is not
+                derivable from the NIP alone.
+            number: an explicit invoice number. Rejected if already used.
+            number_template: alternative to `number` — derive the next free one,
+                e.g. "FV {n}/{yyyy}". Exactly one of the two is required.
+            issue_date, sale_date, due_date: ISO dates (YYYY-MM-DD). issue_date
+                defaults to today.
+            bank_account: 26-digit account number for the payment block.
+            payment_method: FA(3) code, "6" (przelew) by default.
+            buyer_reference: your own customer reference, stored as IDNabywcy.
+            total_due: overrides the computed total. Only pass it when the amount
+                due genuinely differs from the sum of the lines — carrying a
+                prior balance, say. The result flags the difference so the user
+                can confirm it was deliberate.
+            note: short explanation shown next to the invoice during review.
+        """
+        return await tools.create_invoice(
+            state, nip, buyer, lines, seller, number, number_template,
+            issue_date, sale_date, due_date, bank_account, payment_method,
+            buyer_reference, currency, total_due, note,
+        )
+
+    @mcp.tool()
     async def list_drafts(nip: str) -> dict[str, Any]:
         """Drafts awaiting the user's review for a NIP.
 

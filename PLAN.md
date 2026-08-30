@@ -181,12 +181,35 @@ Two things found while building this:
 - `getElementsByTagNameNS('*', …)`, which the parser relies on, is unimplemented
   in happy-dom and silently returns nothing. Frontend DOM tests use jsdom.
 
-### 4. FA(3) generation
+### 4. FA(3) generation ✅ done
 
-The bulk of the real work. Hand-roll a builder for the subset actually needed
-(~40 fields: header, seller, buyer, line items, VAT rates, payment terms) rather
-than generating from the XSD — generated FA(3) bindings are a swamp of optional
-nested choice groups. Validate against the XSD in tests instead.
+`client/src/ksefcio_client/fa3.py` — hand-rolled, as planned. Generator output
+was accepted by KSeF on the first send (`9910439312-20260830-179E7B400000-42`),
+including a mixed-rate invoice spanning 23%, 8% and `zw`.
+
+**The XSD is vendored** into `client/src/ksefcio_client/schemas/` (four files,
+268K: the FA(3) schema plus its transitive `crd.gov.pl` includes, with
+`schemaLocation`s rewritten to local paths). `build_invoice_xml` validates
+against it before returning, so a structural mistake fails at generation rather
+than after a human has reviewed and approved it. `lxml` is therefore a runtime
+dependency of the client, not just a test one.
+
+Notable in the implementation:
+
+- Line items are bucketed by VAT rate into the `P_13_*`/`P_14_*` pairs, which is
+  the part that makes this more than string formatting.
+- `Adnotacje`'s eight required children and `Podmiot2`'s `JST`/`GV` are always
+  emitted — FA(3) wants an explicit "no" for what does not apply.
+- `P_15` is computed from the lines but can be overridden. When the override
+  differs, `create_invoice` returns the difference and asks the user to confirm
+  it was deliberate, since a prior balance and a typo look identical from here.
+
+**Numbering** is in `numbering.py`, and needs no configuration:
+`next_invoice_number(nip, template)` derives the next free number from invoices
+already synced *plus pending drafts* — the latter matters because a draft's
+number is claimed but not yet in KSeF, so two drafts in a row would otherwise
+collide. `list_invoice_series(nip)` discovers series by collapsing digit runs,
+picking up series issued by other software.
 
 Templates and recurring-invoice data live agent-side. No server-side template
 feature, no encrypted settings blob.

@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# Vendored schemas: keep byte-identical to what the Ministry publishes, so a
+# diff against a fresh download is meaningful. Some arrive with CRLF endings.
+client/src/ksefcio_client/schemas/*.xsd -text

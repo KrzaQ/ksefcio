@@ -3,8 +3,10 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import uuid
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from ksefcio_client.agent_client import AgentClient
@@ -18,7 +20,9 @@ from ksefcio_client.invoice import (
     enrich_from_xml,
     fold_corrections,
 )
+from ksefcio_client import fa3, numbering
 from ksefcio_client.ksef_backend import KsefcioBackend
+from ksefcio_client.numbering import discover_series
 
 log = logging.getLogger("ksefcio.shim.tools")
 
@@ -179,6 +183,180 @@ async def create_draft(
             "and accept or reject it. This tool cannot send it to KSeF."
         ),
     }
+
+
+async def _issued_numbers(state: ShimState, nip: str) -> list[str]:
+    """Invoice numbers we have already issued under this NIP."""
+    effective = await _fetch_effective(state, nip)
+    numbers = []
+    for eff in effective:
+        if eff.parent.role != ROLE_SELLER:
+            continue
+        number = eff.parent.data.get("invoice_number")
+        if number:
+            numbers.append(number)
+    # Pending drafts hold numbers that are claimed but not yet issued; leaving
+    # them out would hand the same number to two drafts in a row.
+    for row in await state.backend.list_drafts(nip):
+        try:
+            payload = json.loads(await state.agent.decrypt(base64.b64decode(row["encrypted_blob"])))
+        except Exception:
+            continue
+        number = _invoice_number_from_xml(payload.get("xml") or "")
+        if number:
+            numbers.append(number)
+    return numbers
+
+
+def _invoice_number_from_xml(xml: str) -> str | None:
+    """P_2 from an FA(3) document, without a full parse."""
+    match = re.search(r"<(?:\w+:)?P_2>([^<]+)</(?:\w+:)?P_2>", xml)
+    return match.group(1).strip() if match else None
+
+
+async def list_invoice_series(state: ShimState, nip: str) -> dict[str, Any]:
+    """Numbering series actually in use, discovered from issued invoices."""
+    _validate_nip(state, nip)
+    numbers = await _issued_numbers(state, nip)
+    series = discover_series(numbers)
+    return {
+        "nip": nip,
+        "series": [
+            {"pattern": s.pattern, "last_number": s.last_number, "count": s.count}
+            for s in series
+        ],
+        "note": (
+            "Patterns have digit runs collapsed to '#'. To issue into a series, "
+            "pass create_invoice a template such as 'FV {n}/{yyyy}' or "
+            "'FV HR/{yyyy}/{n:04d}' matching the shape you want."
+        ),
+    }
+
+
+async def next_invoice_number(
+    state: ShimState, nip: str, template: str, year: int | None = None
+) -> dict[str, Any]:
+    """The next free number in a series, derived from KSeF rather than a counter."""
+    _validate_nip(state, nip)
+    year = year or date.today().year
+    numbers = await _issued_numbers(state, nip)
+    return {
+        "nip": nip,
+        "template": template,
+        "year": year,
+        "next_number": numbering.next_number(template, numbers, year, date.today().month),
+        "considered": len(numbers),
+    }
+
+
+def _party_from(data: dict[str, Any], label: str) -> fa3.Party:
+    try:
+        return fa3.Party(
+            nip=str(data["nip"]).strip(),
+            name=str(data["name"]).strip(),
+            address=fa3.Address(
+                line1=str(data.get("address_line1", "")).strip(),
+                line2=(str(data["address_line2"]).strip() if data.get("address_line2") else None),
+                country=str(data.get("country", "PL")).strip() or "PL",
+            ),
+        )
+    except KeyError as e:
+        raise ValueError(f"{label} is missing required field {e.args[0]!r}")
+
+
+async def create_invoice(
+    state: ShimState,
+    nip: str,
+    buyer: dict[str, Any],
+    lines: list[dict[str, Any]],
+    seller: dict[str, Any] | None = None,
+    number: str | None = None,
+    number_template: str | None = None,
+    issue_date: str | None = None,
+    sale_date: str | None = None,
+    due_date: str | None = None,
+    bank_account: str | None = None,
+    payment_method: str | None = "6",
+    buyer_reference: str | None = None,
+    currency: str = "PLN",
+    total_due: str | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """Generate an FA(3) invoice and store it as a draft awaiting review."""
+    _validate_nip(state, nip)
+
+    if not number and not number_template:
+        raise ValueError("pass either number or number_template")
+
+    issued = date.fromisoformat(issue_date) if issue_date else date.today()
+
+    if not number:
+        existing = await _issued_numbers(state, nip)
+        number = numbering.next_number(number_template, existing, issued.year, issued.month)
+    else:
+        # A caller-supplied number can collide with one already issued, and KSeF
+        # would reject the send with 440 Duplikat faktury after the human has
+        # already approved it. Cheaper to say so now.
+        if number.strip() in {n.strip() for n in await _issued_numbers(state, nip)}:
+            raise ValueError(
+                f"invoice number {number!r} is already used under NIP {nip}; "
+                "KSeF would reject it as a duplicate"
+            )
+
+    seller_party = _party_from(seller, "seller") if seller else fa3.Party(
+        nip=nip, name=state.name, address=fa3.Address(line1="", line2=None),
+    )
+    if not seller and not seller_party.address.line1:
+        raise ValueError(
+            "seller address is unknown; pass seller={nip, name, address_line1, address_line2}"
+        )
+
+    invoice = fa3.Invoice(
+        number=number,
+        issue_date=issued,
+        sale_date=date.fromisoformat(sale_date) if sale_date else None,
+        due_date=date.fromisoformat(due_date) if due_date else None,
+        seller=seller_party,
+        buyer=_party_from(buyer, "buyer"),
+        lines=[
+            fa3.LineItem(
+                name=str(line.get("name", "")),
+                quantity=line.get("quantity", 1),
+                unit_price_net=line.get("unit_price_net", "0.00"),
+                vat_rate=str(line.get("vat_rate", fa3.BASIC)),
+                unit=line.get("unit"),
+                net_amount=line.get("net_amount"),
+            )
+            for line in lines
+        ],
+        currency=currency,
+        bank_account=bank_account,
+        payment_method=payment_method,
+        buyer_reference=buyer_reference,
+        total_due=total_due,
+    )
+
+    try:
+        xml = fa3.build_invoice_xml(invoice)
+    except fa3.Fa3Error as e:
+        raise ValueError(str(e))
+
+    result = await create_draft(state, nip, xml, note=note)
+    result.update({
+        "invoice_number": number,
+        "line_total": str(invoice.line_total()),
+        "total_due": str(invoice.resolved_total()),
+    })
+    mismatch = invoice.total_mismatch()
+    if mismatch is not None:
+        # Legitimate when carrying a prior balance, wrong when it is a slip, and
+        # nothing here can tell which — so say it plainly instead of guessing.
+        result["total_differs_from_lines_by"] = str(mismatch)
+        result["check_this"] = (
+            "total_due does not match the sum of the lines. That is valid when "
+            "carrying a prior balance, but confirm it was intended."
+        )
+    return result
 
 
 async def list_drafts(state: ShimState, nip: str) -> dict[str, Any]:

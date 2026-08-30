@@ -7,6 +7,7 @@ dependencies = [
     "cryptography>=44.0",
     "httpx>=0.28",
     "mcp>=1.0",
+    "lxml>=5.0",
 ]
 
 [project.scripts]
