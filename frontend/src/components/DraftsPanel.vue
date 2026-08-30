@@ -78,9 +78,20 @@ async function accept(draft: DecryptedDraft) {
     sent.value = result
     expanded.value = null
     confirmingAccept.value = null
-    // The invoice now exists in KSeF; pull it in so it appears under Należności
-    // rather than only after the next manual sync.
-    invoices.fetchInvoices().catch(() => {})
+
+    // Fetch the one invoice we just issued so it shows up under Należności
+    // immediately. It has to be downloaded by KSeF number — fetchInvoices() only
+    // re-reads what is already stored locally, so on its own it would show
+    // nothing until the next manual sync. A targeted download costs one request
+    // and, unlike a sync, none of the 20/hour metadata query budget.
+    sendProgress.value = 'Pobieranie wystawionej faktury...'
+    try {
+      await invoices.redownloadInvoices([result.ksefNumber])
+    } catch {
+      // Non-fatal: the invoice is issued either way and the next sync will find
+      // it. Surfacing this as an error would wrongly suggest the send failed.
+      invoices.fetchInvoices().catch(() => {})
+    }
   } catch (e) {
     if (e instanceof KsefSendError) {
       actionError.value = e.message

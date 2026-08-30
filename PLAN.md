@@ -84,8 +84,15 @@ Deriving from KSeF rather than a local counter is what makes Elisoft coexistence
 safe — a local counter would collide the first time an invoice is issued
 elsewhere.
 
-> **Verify before relying on it:** does KSeF actually reject a duplicate invoice
-> number for the same seller? If not, numbering discipline is entirely ours.
+**KSeF enforces number uniqueness per seller — verified.** Re-sending an invoice
+whose `P_2` already exists is rejected with `440 Duplikat faktury`, and the
+details name the KSeF number it collides with. Confirmed for both a byte-identical
+re-send and a *different* document reusing the number, so it is genuinely a
+number check rather than a content-hash check.
+
+That makes KSeF a backstop rather than a hazard: derive-from-KSeF is still right,
+and if a collision happens anyway — the Elisoft race, two tabs — the send fails
+cleanly instead of quietly issuing two invoices with the same number.
 
 ## Work sequence
 
@@ -245,6 +252,14 @@ The lesson for step 4: FA(3) demands an explicit "no" for a lot of things that
 do not apply, so the generator needs a complete skeleton rather than emitting
 only the fields the user filled in.
 
+**`P_15` is not the sum of the lines.** It is the total amount due, which may
+legitimately differ — carrying prior unpaid or overpaid balances, for instance.
+KSeF accepts a `P_15` that does not match the line items, correctly. So neither
+KSeF nor a blanket client-side rule can catch an arithmetic slip here: the
+generator must compute it deliberately, and the review screen should show the
+line sum alongside the declared total so a human can see when they differ on
+purpose and when they do not.
+
 <details><summary>Original sketch, kept for the shape</summary>
 
 ```
@@ -396,8 +411,10 @@ These become relevant later, when step 5 needs write permission:
 
 ## Open questions
 
-- Does KSeF reject duplicate invoice numbers for the same seller? Determines
-  whether numbering discipline is enforced or entirely ours.
+- The UPO link opens in the browser rather than downloading: KSeF serves it from
+  blob storage with an inline content type, and `download` is ignored
+  cross-origin. Fixing it needs a host-allowlisted backend proxy, which is also
+  what storing UPOs alongside invoices would need — worth doing once, together.
 Settled:
 
 - All three series (`FV`, `FV HR`, `PZ`) live on the one JDG NIP. So series
