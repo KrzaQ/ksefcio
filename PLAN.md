@@ -164,12 +164,8 @@ No agent involvement in review — the browser decrypts drafts with the AES key 
 already unwraps at login. Review works from any device.
 
 `examples/sample-fa3.xml` is a hand-written FA(3) invoice used to exercise the
-pipeline before the generator exists. Its namespace URI has **not** been checked
-against the official XSD; the parser is namespace-agnostic so nothing depends on
-it yet, but confirm it in step 4.
-
-Acceptance currently only deletes the draft — the KSeF upload is step 5, and the
-UI says so rather than implying an invoice was issued.
+pipeline before the generator exists. It is now schema-valid and has been
+accepted by KSeF; see 5a for what had to be fixed.
 
 Two things found while building this:
 
@@ -188,7 +184,68 @@ nested choice groups. Validate against the XSD in tests instead.
 Templates and recurring-invoice data live agent-side. No server-side template
 feature, no encrypted settings blob.
 
-### 5. Send path (browser)
+### 5. Send path (browser) ✅ done
+
+Built before step 4, using the existing draft — sending does not depend on
+generating. Verified end to end against api-test: a real invoice was issued,
+KSeF number `9910439312-20260830-14FF7B400000-49`, status 200 *Sukces*, UPO
+returned.
+
+**The OpenAPI spec is the authority, not the prose docs.** `sesja-interaktywna.md`
+shows two conflicting field-name conventions (its C# and Java examples disagree).
+The spec at `https://api-test.ksef.mf.gov.pl/docs/v2/openapi.json` settles it —
+the Java naming is correct:
+
+```
+POST /sessions/online
+  formCode:   {systemCode: "FA (3)", schemaVersion: "1-0E", value: "FA"}
+  encryption: {encryptedSymmetricKey, initializationVector, publicKeyId}
+
+POST /sessions/online/{ref}/invoices
+  invoiceHash, invoiceSize, encryptedInvoiceHash,
+  encryptedInvoiceSize, encryptedInvoiceContent
+
+GET  /sessions/{ref}/invoices/{invoiceRef}   status.code 150 = in progress
+POST /sessions/online/{ref}/close
+```
+
+Details worth keeping: both hashes are **base64** SHA-256 (not hex); the IV is
+passed at session open and is **not** prefixed to the ciphertext, unlike this
+app's stored AES-GCM blobs; the session key is RSA-OAEP/SHA-256 wrapped. The
+frontend cannot import an X.509 certificate into Web Crypto directly, so the
+SubjectPublicKeyInfo is extracted with pkijs, as `crypto.ts` already does for the
+user's own certificate.
+
+### 5a. FA(3) findings for step 4
+
+Validating locally against the XSD is far better than round-tripping to KSeF:
+all errors at once, instantly, no rate limit. Fetch
+`schemat_FA(3)_v1-0E.xsd` from `CIRFMF/ksef-api` plus its transitive
+`crd.gov.pl` includes (`StrukturyDanych`, `ElementarneTypyDanych`, `KodyKrajow`),
+rewrite the `schemaLocation`s to local paths, and use `lxml.etree.XMLSchema`.
+The generator should validate against this in tests.
+
+What the hand-written sample got wrong — all of it is required structure the
+generator must emit:
+
+- **Namespace confirmed** as `http://crd.gov.pl/wzor/2025/06/25/13775/`. The
+  earlier "unverified" note is resolved; KSeF echoes it back in its own errors.
+- **`Podmiot2` requires `JST` and `GV`** (both `1|2` flags — local-government
+  unit, VAT group member). The validator phrases these as "one of
+  AdresKoresp/DaneKontaktowe/NrKlienta/IDNabywcy/JST", which is misleading: they
+  are a sequence in which `JST` and `GV` are mandatory and the rest optional.
+- **`Adnotacje` is a fixed sequence of eight required children**:
+  `P_16, P_17, P_18, P_18A, Zwolnienie, NoweSrodkiTransportu, P_23, PMarzy`.
+  The three compound ones each carry a separate "not applicable" element rather
+  than a `2` value — `<Zwolnienie><P_19N>1</P_19N></Zwolnienie>`,
+  `<NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu>`,
+  `<PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy>`.
+
+The lesson for step 4: FA(3) demands an explicit "no" for a lot of things that
+do not apply, so the generator needs a complete skeleton rather than emitting
+only the fields the user filled in.
+
+<details><summary>Original sketch, kept for the shape</summary>
 
 ```
 GET  /security/public-key-certificates   → usage=SymmetricKeyEncryption, latest validFrom
@@ -207,6 +264,12 @@ one-at-a-time review UX. Session close is async; no need to wait. UPO is not
 stored — KSeF holds it and it can be re-fetched.
 
 Then delete the draft row.
+
+</details>
+
+The draft is deleted only **after** KSeF accepts. Deleting first would lose the
+document on a failed send; a leftover draft after a successful one is the safer
+failure, being visible and removable.
 
 ### 6. Korekty
 

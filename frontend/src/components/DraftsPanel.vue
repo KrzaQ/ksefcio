@@ -2,15 +2,22 @@
 import { ref, onMounted, watch } from 'vue'
 import { useDraftsStore, type DecryptedDraft } from '../stores/drafts'
 import { useAuthStore } from '../stores/auth'
+import { useInvoicesStore } from '../stores/invoices'
+import { authenticateKsef } from '../ksef'
+import { sendInvoiceToKsef, KsefSendError, type SendResult } from '../ksefSend'
 
 const store = useDraftsStore()
 const auth = useAuthStore()
+const invoices = useInvoicesStore()
 
 const expanded = ref<string | null>(null)
 const showXml = ref<string | null>(null)
 const busy = ref<string | null>(null)
 const actionError = ref('')
+const actionErrorDetails = ref<string[]>([])
 const confirmingAccept = ref<string | null>(null)
+const sendProgress = ref('')
+const sent = ref<SendResult | null>(null)
 
 onMounted(() => store.fetchDrafts())
 watch(() => auth.activeNip, () => store.fetchDrafts())
@@ -20,9 +27,14 @@ function toggle(draft: DecryptedDraft) {
   confirmingAccept.value = null
 }
 
+function clearError() {
+  actionError.value = ''
+  actionErrorDetails.value = []
+}
+
 async function reject(draft: DecryptedDraft) {
   busy.value = draft.draft_id
-  actionError.value = ''
+  clearError()
   try {
     await store.deleteDraft(draft.draft_id)
     expanded.value = null
@@ -33,20 +45,52 @@ async function reject(draft: DecryptedDraft) {
   }
 }
 
-// Sending to KSeF is step 5. Until then acceptance only discards the draft, and
-// the button says so — an "accept" that silently did nothing would be worse than
-// no button at all.
+/**
+ * Send to KSeF, then discard the draft.
+ *
+ * The draft is deleted only after KSeF has accepted the invoice. Deleting first
+ * would lose the document if the send failed; leaving it after success is the
+ * safer failure — a leftover draft is visible and removable, and the duplicate
+ * check catches it before it could be sent twice.
+ */
 async function accept(draft: DecryptedDraft) {
+  if (!auth.activeNip) {
+    actionError.value = 'Brak aktywnego NIP'
+    return
+  }
   busy.value = draft.draft_id
-  actionError.value = ''
+  clearError()
+  sent.value = null
   try {
+    if (!auth.ksefAccessToken) {
+      sendProgress.value = 'Uwierzytelnianie w KSeF...'
+      const tokens = await authenticateKsef(auth.activeNip)
+      auth.ksefAccessToken = tokens.accessToken
+    }
+
+    const result = await sendInvoiceToKsef(
+      auth.ksefAccessToken!, draft.xml, msg => { sendProgress.value = msg },
+    )
+
+    sendProgress.value = 'Usuwanie szkicu...'
     await store.deleteDraft(draft.draft_id)
+
+    sent.value = result
     expanded.value = null
     confirmingAccept.value = null
+    // The invoice now exists in KSeF; pull it in so it appears under Należności
+    // rather than only after the next manual sync.
+    invoices.fetchInvoices().catch(() => {})
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Nieznany błąd'
+    if (e instanceof KsefSendError) {
+      actionError.value = e.message
+      actionErrorDetails.value = e.details
+    } else {
+      actionError.value = e instanceof Error ? e.message : 'Nieznany błąd'
+    }
   } finally {
     busy.value = null
+    sendProgress.value = ''
   }
 }
 </script>
@@ -58,10 +102,25 @@ async function accept(draft: DecryptedDraft) {
     </div>
     <div v-if="actionError" class="bg-red-950/40 text-red-400 text-sm px-3 py-2 rounded mb-4">
       {{ actionError }}
+      <ul v-if="actionErrorDetails.length" class="mt-2 list-disc list-inside text-red-300/90 text-xs space-y-1">
+        <li v-for="(d, i) in actionErrorDetails" :key="i">{{ d }}</li>
+      </ul>
     </div>
 
-    <div class="bg-amber-950/30 border border-amber-800/60 text-amber-300/90 text-sm px-3 py-2 rounded mb-4">
-      Wysyłka do KSeF nie jest jeszcze podłączona. „Akceptuj” usuwa szkic bez wystawiania faktury.
+    <div v-if="sendProgress" class="bg-amber-950/40 text-amber-400 text-sm px-3 py-2 rounded mb-4">
+      {{ sendProgress }}
+    </div>
+
+    <div v-if="sent" class="bg-green-950/40 border border-green-800/60 text-green-300 text-sm px-3 py-3 rounded mb-4">
+      <div class="font-medium mb-1">Faktura wystawiona w KSeF</div>
+      <dl class="text-xs space-y-0.5 text-green-300/90">
+        <div><dt class="inline text-green-400/70">Numer KSeF:</dt> <dd class="inline font-mono">{{ sent.ksefNumber }}</dd></div>
+        <div v-if="sent.invoiceNumber"><dt class="inline text-green-400/70">Numer faktury:</dt> <dd class="inline">{{ sent.invoiceNumber }}</dd></div>
+        <div v-if="sent.acquisitionDate"><dt class="inline text-green-400/70">Przyjęto:</dt> <dd class="inline">{{ sent.acquisitionDate }}</dd></div>
+      </dl>
+      <a v-if="sent.upoDownloadUrl" :href="sent.upoDownloadUrl" target="_blank" rel="noopener"
+        class="inline-block mt-2 text-xs underline hover:text-green-200">Pobierz UPO</a>
+      <button @click="sent = null" class="ml-3 text-xs text-green-400/60 hover:text-green-300 underline">ukryj</button>
     </div>
 
     <div v-if="store.loading" class="text-gray-500 text-sm">Ładowanie…</div>
@@ -146,10 +205,12 @@ async function accept(draft: DecryptedDraft) {
 
           <div class="flex items-center gap-3">
             <template v-if="confirmingAccept === draft.draft_id">
-              <span class="text-sm text-amber-400">Na pewno? Szkic zostanie usunięty.</span>
+              <span class="text-sm text-amber-400">
+                Wystawić w KSeF? Faktury nie da się później usunąć — tylko skorygować.
+              </span>
               <button @click="accept(draft)" :disabled="busy === draft.draft_id"
                 class="border border-amber-600 text-amber-400 px-3 py-1.5 rounded text-sm hover:bg-amber-950/40 disabled:opacity-50">
-                Tak, akceptuj
+                {{ busy === draft.draft_id ? 'Wysyłanie...' : 'Tak, wystaw' }}
               </button>
               <button @click="confirmingAccept = null"
                 class="text-gray-500 hover:text-gray-300 text-sm underline">

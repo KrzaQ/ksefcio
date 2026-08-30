@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Sending to KSeF: accepting a draft now issues the invoice. The session key is generated in the browser and wrapped with the Ministry's public key, so the invoice is encrypted client-side and the ksefcio backend still only ever proxies ciphertext. On success you get the KSeF number and a link to the UPO; on rejection, KSeF's own validation details are shown rather than a bare status code. The draft is deleted only after KSeF accepts it.
 - Invoice drafts: `ksefcio-mcp` gains `create_draft`, `list_drafts` and `delete_draft`, and the invoice list gains a **Szkice** tab that renders each draft from its stored XML for review. The agent can create and discard drafts but has no way to send one — accepting happens in the browser. Sending to KSeF is not wired up yet; accepting currently just discards the draft, and the UI says so.
 - Receivables: KSeF sync now pulls invoices you issued (`Subject1`) alongside those you received (`Subject2`), and the invoice list has separate **Zobowiązania** / **Należności** tabs. Direction is derived from the seller NIP rather than stored, so existing invoices need no migration.
 - Custom date range for KSeF sync — leave it empty for the previous default of the last 12 months.

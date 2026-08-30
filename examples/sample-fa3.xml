@@ -36,6 +36,12 @@
       <AdresL1>ul. Lipowa 8</AdresL1>
       <AdresL2>61-108 Poznan</AdresL2>
     </Adres>
+    <!-- JST and GV are both required, despite the validator phrasing them as
+         "one of": 2 = the buyer is neither a local-government unit nor a VAT
+         group member. IDNabywcy is our own customer reference and is optional. -->
+    <IDNabywcy>BOROWIK-01</IDNabywcy>
+    <JST>2</JST>
+    <GV>2</GV>
   </Podmiot2>
   <Fa>
     <KodWaluty>PLN</KodWaluty>
@@ -50,6 +56,12 @@
       <P_17>2</P_17>
       <P_18>2</P_18>
       <P_18A>2</P_18A>
+      <!-- Not exempt / no new means of transport / not margin scheme. Each is a
+           required child with its own "N" element rather than a 1|2 flag. -->
+      <Zwolnienie><P_19N>1</P_19N></Zwolnienie>
+      <NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu>
+      <P_23>2</P_23>
+      <PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy>
     </Adnotacje>
     <RodzajFaktury>VAT</RodzajFaktury>
     <FaWiersz>
