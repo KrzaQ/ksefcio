@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-08-31
+
 ### Added
 - Pre-flight checks on the draft review screen. KSeF validates structure and nothing else, so the review screen now surfaces what nobody else will: a VAT-exempt line with no legal basis, an invoice number already issued, an issue date in the future, a counterparty NIP that fails its checksum, a total that differs from the sum of the lines, and a counterparty being invoiced for the first time. Findings that KSeF would reject outright, or that make the invoice legally incomplete, must be explicitly acknowledged before the invoice can be issued.
 - FA(3) invoice generation: `ksefcio-mcp` gains `create_invoice`, which builds a complete FA(3) document from structured data and stores it as a draft. It is validated against the official schema (vendored, so no network) before it is stored, so structural mistakes surface at generation rather than as a KSeF rejection after review. Invoice numbers come from `next_invoice_number` / `list_invoice_series`, derived from what KSeF already holds plus any pending drafts — no counters, no configured series, and series issued by other software are picked up automatically.
@@ -73,7 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/KrzaQ/ksefcio/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/KrzaQ/ksefcio/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/KrzaQ/ksefcio/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/KrzaQ/ksefcio/compare/v0.2.0...v0.3.0
