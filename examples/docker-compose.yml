@@ -3,7 +3,7 @@ services:
     # Pinned deliberately: `latest` follows the tip of master, so a deploy would
     # ship whatever happened to be pushed rather than a version that was
     # released and tested. Bump this when you intend to upgrade.
-    image: ghcr.io/krzaq/ksefcio:v0.4.0
+    image: ghcr.io/krzaq/ksefcio:v0.4.1
     ports:
       - "127.0.0.1:8901:8000"
     volumes:
