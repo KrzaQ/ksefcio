@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The frontend build stage uses `node:24-alpine`, which ships the npm 11 the dependency graph needs, instead of installing npm 11 over `node:22-alpine`. The stage emits only static files, so the Node version has no runtime footprint.
+
 ## [0.4.1] - 2026-08-31
 
 ### Fixed
