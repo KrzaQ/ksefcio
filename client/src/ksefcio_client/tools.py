@@ -280,6 +280,8 @@ async def create_invoice(
     buyer_reference: str | None = None,
     currency: str = "PLN",
     total_due: str | None = None,
+    exemption_basis: str | None = None,
+    exemption_kind: str = "ustawa",
     note: str | None = None,
 ) -> dict[str, Any]:
     """Generate an FA(3) invoice and store it as a draft awaiting review."""
@@ -334,6 +336,10 @@ async def create_invoice(
         payment_method=payment_method,
         buyer_reference=buyer_reference,
         total_due=total_due,
+        exemption=(
+            fa3.VatExemption(exemption_basis, kind=exemption_kind)
+            if exemption_basis else None
+        ),
     )
 
     try:

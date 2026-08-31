@@ -203,6 +203,14 @@ Notable in the implementation:
 - `P_15` is computed from the lines but can be overridden. When the override
   differs, `create_invoice` returns the difference and asks the user to confirm
   it was deliberate, since a prior balance and a typo look identical from here.
+- **VAT-exempt supplies need their legal basis.** Selling anything `zw` means
+  `Adnotacje/Zwolnienie` carries `P_19` plus one of `P_19A` (ustawa), `P_19B`
+  (dyrektywa) or `P_19C` (inna) — not the `P_19N` "not applicable" marker. Both
+  branches are schema-valid, so KSeF accepts an invoice that claims to contain
+  no exempt supplies while billing one; the generator refuses instead, in both
+  directions. Required by art. 106e ust. 1 pkt 19. Verified on api-test with a
+  najem mieszkaniowy invoice under art. 43 ust. 1 pkt 36
+  (`9910439312-20260831-A011F1000000-DE`).
 
 **Numbering** is in `numbering.py`, and needs no configuration:
 `next_invoice_number(nip, template)` derives the next free number from invoices

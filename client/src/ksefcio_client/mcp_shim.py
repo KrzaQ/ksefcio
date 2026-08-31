@@ -192,6 +192,8 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         buyer_reference: str | None = None,
         currency: str = "PLN",
         total_due: str | None = None,
+        exemption_basis: str | None = None,
+        exemption_kind: str = "ustawa",
         note: str | None = None,
     ) -> dict[str, Any]:
         """Build an FA(3) invoice and store it as a draft for the user to review.
@@ -221,6 +223,15 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
             bank_account: 26-digit account number for the payment block.
             payment_method: FA(3) code, "6" (przelew) by default.
             buyer_reference: your own customer reference, stored as IDNabywcy.
+            exemption_basis: required when any line uses vat_rate "zw". The legal
+                provision the exemption rests on, printed on the invoice — art.
+                106e ust. 1 pkt 19 requires it. For residential letting (najem
+                mieszkaniowy) this is usually "art. 43 ust. 1 pkt 36 ustawy o
+                VAT", but confirm the wording against how the invoices are
+                currently issued rather than assuming.
+            exemption_kind: which kind of provision the basis is — "ustawa"
+                (default, the Polish VAT act), "dyrektywa" (2006/112/WE) or
+                "inna".
             total_due: overrides the computed total. Only pass it when the amount
                 due genuinely differs from the sum of the lines — carrying a
                 prior balance, say. The result flags the difference so the user
@@ -230,7 +241,8 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         return await tools.create_invoice(
             state, nip, buyer, lines, seller, number, number_template,
             issue_date, sale_date, due_date, bank_account, payment_method,
-            buyer_reference, currency, total_due, note,
+            buyer_reference, currency, total_due, exemption_basis, exemption_kind,
+            note,
         )
 
     @mcp.tool()

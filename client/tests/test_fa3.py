@@ -20,9 +20,12 @@ from ksefcio_client.fa3 import (
     Invoice,
     LineItem,
     Party,
+    VatExemption,
     build_invoice_xml,
     validate_xml,
 )
+
+RESIDENTIAL_RENT = VatExemption("art. 43 ust. 1 pkt 36 ustawy o VAT")
 
 SELLER = Party("9910439312", "Marek Wisniewski - Uslugi Informatyczne",
                Address("ul. Sosnowa 14/3", "30-215 Krakow"))
@@ -68,7 +71,7 @@ def test_every_supported_vat_rate_validates():
         LineItem("zero domestic", 1, "100.00", vat_rate="0 KR"),
         LineItem("exempt", 1, "100.00", vat_rate="zw"),
         LineItem("reverse charge", 1, "100.00", vat_rate="oo"),
-    ])
+    ], exemption=RESIDENTIAL_RENT)
     assert validate_xml(build_invoice_xml(inv)) == []
 
 
@@ -210,3 +213,79 @@ def test_rejects_unknown_payment_method():
 def test_rejects_non_numeric_amount():
     with pytest.raises(Fa3Error, match="not a number"):
         build_invoice_xml(make(lines=[LineItem("x", 1, "abc")]))
+
+
+# --- VAT exemption (art. 106e ust. 1 pkt 19) ---
+#
+# The schema accepts either branch of Adnotacje/Zwolnienie, so a generator that
+# always writes the "no exempt supplies" marker produces a document KSeF takes
+# happily and which is nonetheless wrong on an exempt invoice — and wrong in a
+# way that only a human reading it would notice.
+
+
+def exempt_invoice(**overrides) -> Invoice:
+    return make(lines=[LineItem("Najem lokalu mieszkalnego", 1, "2500.00", vat_rate="zw")],
+                **overrides)
+
+
+def test_exempt_invoice_states_its_legal_basis():
+    root = parse(build_invoice_xml(exempt_invoice(exemption=RESIDENTIAL_RENT)))
+    zwolnienie = root.find("f:Fa/f:Adnotacje/f:Zwolnienie", namespaces={"f": NS})
+    assert [etree.QName(c).localname for c in zwolnienie] == ["P_19", "P_19A"]
+    assert text(root, "f:Fa/f:Adnotacje/f:Zwolnienie/f:P_19") == "1"
+    assert text(root, "f:Fa/f:Adnotacje/f:Zwolnienie/f:P_19A") == \
+        "art. 43 ust. 1 pkt 36 ustawy o VAT"
+
+
+def test_exempt_invoice_does_not_also_claim_no_exemption():
+    """P_19N is the opposite marker, not a companion flag."""
+    root = parse(build_invoice_xml(exempt_invoice(exemption=RESIDENTIAL_RENT)))
+    assert root.find("f:Fa/f:Adnotacje/f:Zwolnienie/f:P_19N", namespaces={"f": NS}) is None
+
+
+def test_exempt_invoice_validates():
+    assert validate_xml(build_invoice_xml(exempt_invoice(exemption=RESIDENTIAL_RENT))) == []
+
+
+def test_exempt_lines_carry_no_vat():
+    inv = exempt_invoice(exemption=RESIDENTIAL_RENT)
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Fa/f:P_13_7") == "2500.00"
+    assert text(root, "f:Fa/f:P_15") == "2500.00"
+    assert inv.line_total() == Decimal("2500.00")
+
+
+def test_zw_without_a_basis_is_refused():
+    """The invoice would be schema-valid and legally incomplete."""
+    with pytest.raises(Fa3Error, match="106e"):
+        build_invoice_xml(exempt_invoice())
+
+
+def test_a_basis_without_zw_lines_is_refused():
+    """It would declare exempt supplies the invoice does not contain."""
+    with pytest.raises(Fa3Error, match="no line is sold"):
+        build_invoice_xml(make(exemption=RESIDENTIAL_RENT))
+
+
+def test_non_exempt_invoice_keeps_the_not_applicable_marker():
+    root = parse(build_invoice_xml(make()))
+    assert text(root, "f:Fa/f:Adnotacje/f:Zwolnienie/f:P_19N") == "1"
+
+
+@pytest.mark.parametrize("kind,element", [
+    ("ustawa", "P_19A"), ("dyrektywa", "P_19B"), ("inna", "P_19C"),
+])
+def test_each_kind_of_basis_maps_to_its_element(kind, element):
+    inv = exempt_invoice(exemption=VatExemption("podstawa", kind=kind))
+    root = parse(build_invoice_xml(inv))
+    assert text(root, f"f:Fa/f:Adnotacje/f:Zwolnienie/f:{element}") == "podstawa"
+
+
+def test_rejects_an_unknown_kind_of_basis():
+    with pytest.raises(Fa3Error, match="exemption kind"):
+        build_invoice_xml(exempt_invoice(exemption=VatExemption("x", kind="wymyslone")))
+
+
+def test_rejects_an_empty_basis():
+    with pytest.raises(Fa3Error, match="must not be empty"):
+        build_invoice_xml(exempt_invoice(exemption=VatExemption("   ")))

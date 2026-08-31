@@ -40,6 +40,7 @@ SCHEMA_PATH = SCHEMA_DIR / "schemat_FA3_v1-0E.xsd"
 # carries its totals. A rate with no pair is summed into a single P_13_* element
 # and contributes no VAT.
 BASIC = "23"
+EXEMPT = "zw"
 RATE_TOTALS: dict[str, tuple[str, str | None]] = {
     "23": ("P_13_1", "P_14_1"),
     "22": ("P_13_1", "P_14_1"),
@@ -99,6 +100,39 @@ def _fmt(d: Decimal) -> str:
     return f"{d:.2f}"
 
 
+#: Which element carries the legal basis for a VAT exemption.
+EXEMPTION_ELEMENTS = {
+    "ustawa": "P_19A",      # a provision of the Polish VAT act
+    "dyrektywa": "P_19B",   # a provision of directive 2006/112/WE
+    "inna": "P_19C",        # any other legal basis
+}
+
+
+@dataclass(frozen=True)
+class VatExemption:
+    """Why the exempt lines on this invoice are exempt.
+
+    Required by art. 106e ust. 1 pkt 19 whenever anything is sold `zw`, and the
+    schema enforces it too: declaring exempt supplies means filling in P_19 and
+    one of P_19A/B/C rather than the P_19N "not applicable" marker.
+
+    For residential letting the basis is usually art. 43 ust. 1 pkt 36 of the
+    VAT act — but the exact wording is the issuer's call, so it is passed in
+    rather than assumed.
+    """
+    basis: str
+    kind: str = "ustawa"
+
+    def element(self) -> str:
+        try:
+            return EXEMPTION_ELEMENTS[self.kind]
+        except KeyError:
+            raise Fa3Error(
+                f"exemption kind {self.kind!r} must be one of "
+                f"{', '.join(EXEMPTION_ELEMENTS)}"
+            )
+
+
 @dataclass(frozen=True)
 class Address:
     line1: str
@@ -155,6 +189,11 @@ class Invoice:
     #: lines when carrying a prior balance, which is why it is never inferred
     #: silently — see total_mismatch().
     total_due: Decimal | str | None = None
+    #: Legal basis for exemption. Required when any line is sold `zw`.
+    exemption: VatExemption | None = None
+
+    def has_exempt_lines(self) -> bool:
+        return any(line.vat_rate == EXEMPT for line in self.lines)
 
     def line_total(self) -> Decimal:
         """Gross total of the lines alone, ignoring any total_due override."""
@@ -243,6 +282,26 @@ def _validate_input(inv: Invoice) -> None:
     if inv.due_date and inv.due_date < inv.issue_date:
         raise Fa3Error("due_date is before issue_date")
 
+    # Adnotacje declares whether the invoice carries exempt supplies, and that
+    # declaration has to match the lines. Getting it wrong is not caught by the
+    # schema — both branches are structurally valid — so it is caught here.
+    if inv.has_exempt_lines() and inv.exemption is None:
+        raise Fa3Error(
+            "invoice has lines sold as 'zw' but no exemption basis. "
+            "Art. 106e ust. 1 pkt 19 requires stating why they are exempt; pass "
+            "exemption=VatExemption('art. 43 ust. 1 pkt 36 ustawy o VAT') or the "
+            "provision that actually applies"
+        )
+    if inv.exemption is not None:
+        if not inv.exemption.basis.strip():
+            raise Fa3Error("exemption basis must not be empty")
+        inv.exemption.element()  # validates `kind`
+        if not inv.has_exempt_lines():
+            raise Fa3Error(
+                "an exemption basis was given but no line is sold as 'zw', "
+                "so the invoice would declare exempt supplies it does not contain"
+            )
+
 
 def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
     """Render an Invoice as FA(3) XML.
@@ -302,7 +361,15 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
     _sub(ann, "P_17", "2")
     _sub(ann, "P_18", "2")
     _sub(ann, "P_18A", "2")
-    _sub(_sub(ann, "Zwolnienie"), "P_19N", "1")
+    zwolnienie = _sub(ann, "Zwolnienie")
+    if inv.exemption is not None:
+        # P_19 marks that exempt supplies are present; the basis element then
+        # says under what. P_19N is the opposite marker, not a "no" value for
+        # P_19, so the two branches are mutually exclusive.
+        _sub(zwolnienie, "P_19", "1")
+        _sub(zwolnienie, inv.exemption.element(), inv.exemption.basis)
+    else:
+        _sub(zwolnienie, "P_19N", "1")
     _sub(_sub(ann, "NoweSrodkiTransportu"), "P_22N", "1")
     _sub(ann, "P_23", "2")
     _sub(_sub(ann, "PMarzy"), "P_PMarzyN", "1")
