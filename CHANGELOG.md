@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - KSeF sync failing with HTTP 429. Querying two subject types doubled the number of metadata requests, which tripped both of KSeF's limits: 8 requests/second (now avoided by spacing requests ~150ms apart) and 20 requests/hour (now avoided by resuming from the last successful sync instead of re-sweeping 12 months every time — a routine sync costs 2 requests instead of 8). Setting an explicit date range still forces a full sweep.
+- The image build never ran on branch pushes: the workflow triggered on `main` while the repository uses `master`, so only tag builds ever produced an image. As a result `ghcr.io/krzaq/ksefcio:latest` was never updated, and the example deploy config pinned to it. The trigger is fixed and the example now pins an explicit version, so a deploy ships a released build rather than whatever `latest` happens to be.
 - The payment basket could offer to pay invoices you issued yourself once outbound invoices were synced. Transfer generation now refuses any invoice where you are the seller, independently of the UI.
 
 ## [0.3.2] - 2026-07-31
