@@ -3,6 +3,12 @@ FROM node:22-alpine AS frontend-build
 ARG BUILD_VERSION=dev
 ARG BUILD_COMMIT=unknown
 WORKDIR /app/frontend
+# node:22-alpine ships npm 10, which cannot represent this dependency graph:
+# pkijs pins @noble/hashes@1.4.0 while jsdom (via @exodus/bytes) needs
+# ^1.8.0 || ^2.0.0, and npm 10 hoists one copy then rejects its own lockfile —
+# `npm ci` fails even immediately after `npm install`. npm 11 nests them
+# correctly, so pin it rather than downgrade a dependency to suit the installer.
+RUN npm i -g npm@11
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
