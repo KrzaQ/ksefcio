@@ -22,6 +22,7 @@ from ksefcio_client.fa3 import (
     Party,
     VatExemption,
     build_invoice_xml,
+    valid_nip,
     validate_xml,
 )
 
@@ -183,6 +184,20 @@ def test_rounding_is_half_up_per_line():
 def test_rejects_malformed_nip(bad_nip):
     with pytest.raises(Fa3Error, match="NIP"):
         build_invoice_xml(make(buyer=Party(bad_nip, "X", Address("a"))))
+
+
+def test_rejects_nip_that_fails_its_checksum():
+    """KSeF verifies the checksum in production only, so a typo passes every
+    test against api-test and fails on the one invoice that counts."""
+    transposed = "9938949371"  # 9938949317 with the last two digits swapped
+    assert not valid_nip(transposed)
+    with pytest.raises(Fa3Error, match="checksum"):
+        build_invoice_xml(make(buyer=Party(transposed, "X", Address("a"))))
+
+
+def test_accepts_valid_nips():
+    for nip in ("9910439312", "9938949317", "9941452058", "9929215478"):
+        assert valid_nip(nip), nip
 
 
 def test_rejects_unknown_vat_rate():

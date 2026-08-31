@@ -79,6 +79,21 @@ PAYMENT_METHODS = {
 }
 
 NIP_RE = re.compile(r"^\d{10}$")
+NIP_WEIGHTS = (6, 5, 7, 2, 3, 4, 5, 6, 7)
+
+
+def valid_nip(nip: str) -> bool:
+    """Whether a NIP passes its checksum, not merely its shape.
+
+    Worth checking here because KSeF only verifies it in production: a
+    transposed digit sails through every test on api-test and is rejected the
+    first time it matters, on an invoice a human has already approved.
+    """
+    if not NIP_RE.match(nip):
+        return False
+    digits = [int(c) for c in nip]
+    checksum = sum(w * d for w, d in zip(NIP_WEIGHTS, digits)) % 11
+    return checksum != 10 and checksum == digits[9]
 
 
 class Fa3Error(ValueError):
@@ -264,6 +279,12 @@ def _validate_input(inv: Invoice) -> None:
     for party, label in ((inv.seller, "seller"), (inv.buyer, "buyer")):
         if not NIP_RE.match(party.nip):
             raise Fa3Error(f"{label} NIP must be exactly 10 digits, got {party.nip!r}")
+        if not valid_nip(party.nip):
+            raise Fa3Error(
+                f"{label} NIP {party.nip!r} fails its checksum — likely a typo. "
+                "KSeF only checks this in production, so it would pass on the test "
+                "environment and be rejected on the real one"
+            )
         if not party.name.strip():
             raise Fa3Error(f"{label} name must not be empty")
     for i, line in enumerate(inv.lines, 1):

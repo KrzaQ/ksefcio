@@ -84,11 +84,12 @@ Deriving from KSeF rather than a local counter is what makes Elisoft coexistence
 safe — a local counter would collide the first time an invoice is issued
 elsewhere.
 
-**KSeF enforces number uniqueness per seller — verified.** Re-sending an invoice
-whose `P_2` already exists is rejected with `440 Duplikat faktury`, and the
-details name the KSeF number it collides with. Confirmed for both a byte-identical
+**KSeF enforces number uniqueness — verified.** Re-sending an invoice whose
+`P_2` already exists is rejected with `440 Duplikat faktury`, and the details
+name the KSeF number it collides with. Confirmed for both a byte-identical
 re-send and a *different* document reusing the number, so it is genuinely a
-number check rather than a content-hash check.
+number check rather than a content-hash check. The key is
+**seller NIP + invoice type + number**, so a `KOR` may reuse a `VAT` number.
 
 That makes KSeF a backstop rather than a hazard: derive-from-KSeF is still right,
 and if a collision happens anyway — the Elisoft race, two tabs — the send fails
@@ -203,6 +204,17 @@ Notable in the implementation:
 - `P_15` is computed from the lines but can be overridden. When the override
   differs, `create_invoice` returns the difference and asks the user to confirm
   it was deliberate, since a prior balance and a typo look identical from here.
+- **There is no KSeF validator, and nothing checks the invoice makes sense.**
+  No dry-run, no validation endpoint, no offline tool from the Ministry.
+  Submission checks XML well-formedness, UTF-8 without BOM, schema compliance,
+  duplicate numbers, issue date not in the future, size limits, and the
+  encryption/hash envelope. Nothing cross-field. Confirmed empirically: an
+  invoice billing a `zw` line while declaring it has no exempt supplies was
+  accepted without complaint. Whatever the generator does not catch, nobody
+  catches.
+- **NIP checksums are verified in production only.** A transposed digit passes
+  every test on api-test and is rejected on the first real invoice, after a
+  human has approved it — so the generator checks the checksum itself.
 - **VAT-exempt supplies need their legal basis.** Selling anything `zw` means
   `Adnotacje/Zwolnienie` carries `P_19` plus one of `P_19A` (ustawa), `P_19B`
   (dyrektywa) or `P_19C` (inna) — not the `P_19N` "not applicable" marker. Both
