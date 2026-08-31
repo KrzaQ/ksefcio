@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useDraftsStore, type DecryptedDraft } from '../stores/drafts'
 import { useAuthStore } from '../stores/auth'
 import { useInvoicesStore } from '../stores/invoices'
 import { authenticateKsef } from '../ksef'
 import { sendInvoiceToKsef, KsefSendError, type SendResult } from '../ksefSend'
+import { checkDraft, blockingFindings, type Finding } from '../draftChecks'
 
 const store = useDraftsStore()
 const auth = useAuthStore()
@@ -18,6 +19,60 @@ const actionErrorDetails = ref<string[]>([])
 const confirmingAccept = ref<string | null>(null)
 const sendProgress = ref('')
 const sent = ref<SendResult | null>(null)
+/** Draft ids whose blocking findings the user has explicitly accepted. */
+const acknowledged = ref<Set<string>>(new Set())
+
+/**
+ * KSeF checks structure and nothing else, and an issued invoice cannot be
+ * withdrawn — so this screen is the last place a wrong invoice can be stopped.
+ * Findings are computed from the stored XML rather than from anything the agent
+ * claimed about it.
+ */
+const findingsFor = computed(() => {
+  const issuedNumbers: string[] = []
+  const knownBuyerNips: string[] = []
+  for (const inv of invoices.decryptedInvoices) {
+    if (inv.role === 'seller') {
+      if (inv.invoice_number) issuedNumbers.push(inv.invoice_number)
+      if (inv.buyer_nip) knownBuyerNips.push(inv.buyer_nip)
+    }
+  }
+  const byDraft = new Map<string, Finding[]>()
+  for (const draft of store.drafts) {
+    // A draft whose XML would not parse has nothing to check; the parse error is
+    // already shown, and guessing at half-read fields would only add noise.
+    byDraft.set(draft.draft_id, draft.parseError
+      ? []
+      : checkDraft(draft.xml, draft.parsed, { issuedNumbers, knownBuyerNips }))
+  }
+  return byDraft
+})
+
+function findings(draftId: string): Finding[] {
+  return findingsFor.value.get(draftId) ?? []
+}
+
+function blockers(draftId: string): Finding[] {
+  return blockingFindings(findings(draftId))
+}
+
+function needsAcknowledgement(draftId: string): boolean {
+  return blockers(draftId).length > 0 && !acknowledged.value.has(draftId)
+}
+
+function toggleAcknowledged(draftId: string) {
+  const next = new Set(acknowledged.value)
+  if (next.has(draftId)) next.delete(draftId)
+  else next.add(draftId)
+  acknowledged.value = next
+}
+
+const SEVERITY_CLASS: Record<string, string> = {
+  error: 'border-red-700/60 bg-red-950/30 text-red-300',
+  warning: 'border-amber-700/60 bg-amber-950/30 text-amber-300',
+  info: 'border-gray-700 bg-gray-800/40 text-gray-300',
+}
+const SEVERITY_ICON: Record<string, string> = { error: '!', warning: '!', info: 'i' }
 
 onMounted(() => store.fetchDrafts())
 watch(() => auth.activeNip, () => store.fetchDrafts())
@@ -159,12 +214,27 @@ async function accept(draft: DecryptedDraft) {
             {{ draft.parsed.gross_amount || '—' }} {{ draft.parsed.currency || '' }}
           </span>
           <span v-if="draft.parseError" class="text-red-400 text-xs">błąd parsowania</span>
+          <span v-else-if="blockers(draft.draft_id).length"
+            class="text-xs px-1.5 py-0.5 rounded bg-red-950/60 text-red-300 border border-red-800/60">
+            {{ blockers(draft.draft_id).length }} do sprawdzenia
+          </span>
         </button>
 
         <div v-if="expanded === draft.draft_id" class="border-t border-gray-700 px-4 py-3">
           <div v-if="draft.parseError" class="bg-red-950/40 text-red-400 text-sm px-3 py-2 rounded mb-3">
             Nie udało się sparsować XML: {{ draft.parseError }}. Sprawdź surowy XML poniżej.
           </div>
+
+          <ul v-if="findings(draft.draft_id).length" class="space-y-1.5 mb-3">
+            <li v-for="f in findings(draft.draft_id)" :key="f.code"
+              :class="['border rounded px-3 py-2 text-sm flex gap-2', SEVERITY_CLASS[f.severity]]">
+              <span class="font-mono text-xs opacity-70 mt-0.5">{{ SEVERITY_ICON[f.severity] }}</span>
+              <span>
+                {{ f.message }}
+                <span v-if="f.detail" class="block text-xs opacity-70 mt-0.5">{{ f.detail }}</span>
+              </span>
+            </li>
+          </ul>
 
           <div v-if="draft.note" class="mb-3 text-sm text-gray-400 border-l-2 border-gray-700 pl-3">
             <span class="text-gray-500">Notatka agenta:</span> {{ draft.note }}
@@ -229,8 +299,17 @@ async function accept(draft: DecryptedDraft) {
               </button>
             </template>
             <template v-else>
-              <button @click="confirmingAccept = draft.draft_id" :disabled="busy === draft.draft_id"
-                class="border border-amber-600 text-amber-400 px-3 py-1.5 rounded text-sm hover:bg-amber-950/40 disabled:opacity-50">
+              <label v-if="blockers(draft.draft_id).length"
+                class="flex items-center gap-1.5 text-xs text-red-300 cursor-pointer">
+                <input type="checkbox" :checked="acknowledged.has(draft.draft_id)"
+                  @change="toggleAcknowledged(draft.draft_id)" />
+                Rozumiem zastrzeżenia i chcę wystawić
+              </label>
+              <button @click="confirmingAccept = draft.draft_id"
+                :disabled="busy === draft.draft_id || needsAcknowledgement(draft.draft_id)"
+                :title="needsAcknowledgement(draft.draft_id)
+                  ? 'Potwierdź zastrzeżenia powyżej' : ''"
+                class="border border-amber-600 text-amber-400 px-3 py-1.5 rounded text-sm hover:bg-amber-950/40 disabled:opacity-50 disabled:cursor-not-allowed">
                 Akceptuj
               </button>
               <button @click="reject(draft)" :disabled="busy === draft.draft_id"

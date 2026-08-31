@@ -1,0 +1,173 @@
+/**
+ * Pre-flight checks for a draft.
+ *
+ * These are the last line of defence. KSeF validates structure and nothing else
+ * — an invoice billing a VAT-exempt line while declaring it has none was
+ * accepted by the test environment without complaint — and an accepted invoice
+ * can only be corrected, never withdrawn. So a check that silently stops firing
+ * costs a legally wrong document, which is why each one is pinned here.
+ */
+import { describe, expect, it } from 'vitest'
+
+import { checkDraft, blockingFindings, lineTotal, validNip } from './draftChecks'
+import type { InvoiceData } from './stores/invoices'
+
+const OUR_NIP = '9910439312'
+const BUYER_NIP = '9938949317'
+
+function parsed(overrides: Partial<InvoiceData> = {}): InvoiceData {
+  return {
+    ksef_ref: 'draft-1',
+    invoice_number: 'FV 1/2026',
+    seller_name: 'Marek Wisniewski',
+    seller_nip: OUR_NIP,
+    buyer_name: 'Borowik Trading sp. z o.o.',
+    buyer_nip: BUYER_NIP,
+    issue_date: '2026-08-30',
+    net_amount: '4000.00',
+    vat_amount: '920.00',
+    gross_amount: '4920.00',
+    currency: 'PLN',
+    line_items: [{ description: 'Uslugi', net_amount: '4000.00', vat_rate: '23' }],
+    ...overrides,
+  }
+}
+
+const CONTEXT = {
+  issuedNumbers: ['FV 8/2026'],
+  knownBuyerNips: [BUYER_NIP],
+  today: new Date('2026-08-30T12:00:00'),
+}
+
+function codes(findings: { code: string }[]): string[] {
+  return findings.map(f => f.code)
+}
+
+const PLAIN_XML = '<Faktura><Fa><Adnotacje><Zwolnienie><P_19N>1</P_19N></Zwolnienie></Adnotacje></Fa></Faktura>'
+const EXEMPT_XML =
+  '<Faktura><Fa><Adnotacje><Zwolnienie><P_19>1</P_19>' +
+  '<P_19A>art. 43 ust. 1 pkt 36 ustawy o VAT</P_19A></Zwolnienie></Adnotacje></Fa></Faktura>'
+
+describe('a clean invoice', () => {
+  it('raises nothing that needs acknowledging', () => {
+    const findings = checkDraft(PLAIN_XML, parsed(), CONTEXT)
+    expect(blockingFindings(findings)).toEqual([])
+  })
+})
+
+describe('VAT exemption', () => {
+  const exemptLines = { line_items: [{ description: 'Najem', net_amount: '2500.00', vat_rate: 'zw' }] }
+
+  it('flags an exempt line whose basis is missing', () => {
+    // The exact document KSeF accepted without complaint.
+    const findings = checkDraft(PLAIN_XML, parsed({ ...exemptLines, gross_amount: '2500.00' }), CONTEXT)
+    expect(codes(findings)).toContain('exempt-without-basis')
+    expect(blockingFindings(findings)).toHaveLength(1)
+  })
+
+  it('surfaces the basis when it is present, so it can be read', () => {
+    const findings = checkDraft(EXEMPT_XML, parsed({ ...exemptLines, gross_amount: '2500.00' }), CONTEXT)
+    expect(codes(findings)).toContain('exemption-basis')
+    expect(findings.find(f => f.code === 'exemption-basis')!.message).toContain('art. 43 ust. 1 pkt 36')
+    expect(blockingFindings(findings)).toEqual([])
+  })
+
+  it('flags a basis declared on an invoice with nothing exempt', () => {
+    const findings = checkDraft(EXEMPT_XML, parsed(), CONTEXT)
+    expect(codes(findings)).toContain('basis-without-exempt')
+  })
+
+  it('is not fooled by a namespace prefix', () => {
+    const prefixed = EXEMPT_XML.replace(/<(\/?)([A-Z_]\w*)>/g, '<$1fa:$2>')
+    const findings = checkDraft(prefixed, parsed({ ...exemptLines, gross_amount: '2500.00' }), CONTEXT)
+    expect(codes(findings)).toContain('exemption-basis')
+  })
+})
+
+describe('things KSeF will reject', () => {
+  it('catches a reused invoice number before the round trip', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ invoice_number: 'FV 8/2026' }), CONTEXT)
+    expect(codes(findings)).toContain('duplicate-number')
+  })
+
+  it('ignores whitespace when comparing numbers', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ invoice_number: ' FV 8/2026 ' }), CONTEXT)
+    expect(codes(findings)).toContain('duplicate-number')
+  })
+
+  it('catches an issue date in the future', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ issue_date: '2026-09-01' }), CONTEXT)
+    expect(codes(findings)).toContain('future-issue-date')
+  })
+
+  it('accepts an invoice issued today', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ issue_date: '2026-08-30' }), CONTEXT)
+    expect(codes(findings)).not.toContain('future-issue-date')
+  })
+
+  it('catches a buyer NIP that fails its checksum', () => {
+    // KSeF only verifies this in production, so nothing else would catch it.
+    const findings = checkDraft(PLAIN_XML, parsed({ buyer_nip: '9938949371' }), CONTEXT)
+    expect(codes(findings)).toContain('buyer-nip-checksum')
+  })
+})
+
+describe('arithmetic', () => {
+  it('flags a total that differs from the sum of the lines', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ gross_amount: '5000.00' }), CONTEXT)
+    const finding = findings.find(f => f.code === 'total-mismatch')!
+    expect(finding.message).toContain('80.00')
+    // Legitimate when carrying a balance, so it must not block.
+    expect(finding.severity).toBe('warning')
+  })
+
+  it('does not flag a total that matches', () => {
+    expect(codes(checkDraft(PLAIN_XML, parsed(), CONTEXT))).not.toContain('total-mismatch')
+  })
+
+  it('tolerates rounding to the grosz', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ gross_amount: '4920.00' }), CONTEXT)
+    expect(codes(findings)).not.toContain('total-mismatch')
+  })
+
+  it('says nothing when the lines cannot be totalled', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ line_items: undefined }), CONTEXT)
+    expect(codes(findings)).not.toContain('total-mismatch')
+  })
+
+  it('sums mixed rates', () => {
+    expect(lineTotal(parsed({
+      line_items: [
+        { description: 'a', net_amount: '100.00', vat_rate: '23' },
+        { description: 'b', net_amount: '100.00', vat_rate: '8' },
+      ],
+    }))).toBe(231)
+  })
+})
+
+describe('worth a second look', () => {
+  it('notes a counterparty never invoiced before', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ buyer_nip: '9941452058' }), CONTEXT)
+    expect(codes(findings)).toContain('new-counterparty')
+    expect(findings.find(f => f.code === 'new-counterparty')!.severity).toBe('info')
+  })
+
+  it('stays quiet for a familiar counterparty', () => {
+    expect(codes(checkDraft(PLAIN_XML, parsed(), CONTEXT))).not.toContain('new-counterparty')
+  })
+
+  it('notes a payment term with nowhere to pay', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ due_date: '2026-09-13' }), CONTEXT)
+    expect(codes(findings)).toContain('no-bank-account')
+  })
+})
+
+describe('validNip', () => {
+  it.each(['9910439312', '9938949317', '9941452058'])('accepts %s', (nip) => {
+    expect(validNip(nip)).toBe(true)
+  })
+
+  it.each(['9938949371', '1234567890', '123', '', 'abcdefghij'])('rejects %s', (nip) => {
+    expect(validNip(nip)).toBe(false)
+  })
+})

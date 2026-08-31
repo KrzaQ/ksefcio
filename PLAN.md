@@ -329,6 +329,26 @@ The draft is deleted only **after** KSeF accepts. Deleting first would lose the
 document on a failed send; a leftover draft after a successful one is the safer
 failure, being visible and removable.
 
+### 5c. Review-screen checks ✅ done
+
+Once it was established that KSeF checks nothing beyond structure, the review
+screen became the only place a wrong invoice can be stopped — so it now runs
+`draftChecks.ts` over the stored XML and shows what it finds.
+
+Checks: exempt line without a legal basis; a basis declared with nothing exempt;
+an invoice number already issued; an issue date in the future; a buyer NIP
+failing its checksum; a total that differs from the line sum; a first-time
+counterparty; a payment term with no bank account.
+
+Errors — the ones KSeF would reject, or that make the invoice legally
+incomplete — require ticking an acknowledgement before the accept button
+enables. Deliberately not a hard block: the user is the authority on their own
+invoice, and there are legitimate reasons for most of these. The point is that
+none of them can be passed *silently*.
+
+Findings are computed from the XML, never from what the agent claimed about it —
+same principle as rendering the document rather than a summary.
+
 ### 6. Korekty
 
 Nice symmetry: the agent already has `get_invoice`, so "correct invoice X" means
