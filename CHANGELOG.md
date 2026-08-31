@@ -7,16 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- The frontend build stage uses `node:24-alpine`, which ships the npm 11 the dependency graph needs, instead of installing npm 11 over `node:22-alpine`. The stage emits only static files, so the Node version has no runtime footprint.
-
-## [0.4.1] - 2026-08-31
-
-### Fixed
-- The Docker build failing at `npm ci`. `node:22-alpine` ships npm 10, which cannot represent the dependency graph the test suite needs — pkijs pins `@noble/hashes@1.4.0` while jsdom requires `^1.8.0 || ^2.0.0` — and rejects the lockfile it generates itself. The build stage now installs npm 11, which nests the two correctly.
-- The example deploy config pins `v0.4.1`. `v0.4.0` was tagged but never produced an image: its build failed at `npm ci` for the reason above, so there is no `v0.4.0` to deploy.
-
-## [0.4.0] - 2026-08-31
+## [0.4.2] - 2026-09-01
 
 ### Added
 - Pre-flight checks on the draft review screen. KSeF validates structure and nothing else, so the review screen now surfaces what nobody else will: a VAT-exempt line with no legal basis, an invoice number already issued, an issue date in the future, a counterparty NIP that fails its checksum, a total that differs from the sum of the lines, and a counterparty being invoiced for the first time. Findings that KSeF would reject outright, or that make the invoice legally incomplete, must be explicitly acknowledged before the invoice can be issued.
@@ -36,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `make dev-backend` binds `0.0.0.0` so it is reachable from inside a container; override with `DEV_HOST=127.0.0.1`.
 
 ### Fixed
+- The Docker build failing at `npm ci`. `node:22-alpine` ships npm 10, which cannot represent the dependency graph the test suite needs — pkijs pins `@noble/hashes@1.4.0` while jsdom requires `^1.8.0 || ^2.0.0` — and rejects the lockfile it generates itself. The frontend build stage now uses `node:24-alpine`, whose npm 11 nests the two correctly.
 - KSeF sync failing with HTTP 429. Querying two subject types doubled the number of metadata requests, which tripped both of KSeF's limits: 8 requests/second (now avoided by spacing requests ~150ms apart) and 20 requests/hour (now avoided by resuming from the last successful sync instead of re-sweeping 12 months every time — a routine sync costs 2 requests instead of 8). Setting an explicit date range still forces a full sweep.
 - The image build never ran on branch pushes: the workflow triggered on `main` while the repository uses `master`, so only tag builds ever produced an image. As a result `ghcr.io/krzaq/ksefcio:latest` was never updated, and the example deploy config pinned to it. The trigger is fixed and the example now pins an explicit version, so a deploy ships a released build rather than whatever `latest` happens to be.
 - The payment basket could offer to pay invoices you issued yourself once outbound invoices were synced. Transfer generation now refuses any invoice where you are the seller, independently of the UI.
@@ -85,9 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.4.1...HEAD
-[0.4.1]: https://github.com/KrzaQ/ksefcio/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/KrzaQ/ksefcio/compare/v0.3.2...v0.4.0
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/KrzaQ/ksefcio/compare/v0.3.2...v0.4.2
 [0.3.2]: https://github.com/KrzaQ/ksefcio/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/KrzaQ/ksefcio/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/KrzaQ/ksefcio/compare/v0.2.0...v0.3.0
