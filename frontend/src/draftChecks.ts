@@ -67,21 +67,21 @@ function money(value: string | undefined): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-const VAT_FRACTION: Record<string, number> = {
-  '23': 0.23, '22': 0.22, '8': 0.08, '7': 0.07, '5': 0.05, '4': 0.04, '3': 0.03,
-}
-
-/** Gross value implied by the line items alone. */
-export function lineTotal(parsed: InvoiceData): number | null {
-  const lines = parsed.line_items
-  if (!lines?.length) return null
-  let total = 0
-  for (const line of lines) {
-    const net = money(line.net_amount)
-    if (net === null) return null
-    total += net * (1 + (VAT_FRACTION[line.vat_rate ?? ''] ?? 0))
-  }
-  return Math.round(total * 100) / 100
+/**
+ * What the document's own net and tax totals add up to.
+ *
+ * Read from the document — the P_13 and P_14 sums the parser collects — rather
+ * than recomputed from the lines. Recomputing gets gross-quoted invoices wrong:
+ * rent agreed at 3000.00 carries net 2439.02 and tax 560.98 by the "w stu"
+ * method, while multiplying that net by 23% gives 2999.99 — so the check would
+ * report a one-grosz discrepancy on every such invoice, which is exactly the
+ * always-firing warning gross pricing existed to avoid.
+ */
+export function statedTotal(parsed: InvoiceData): number | null {
+  const net = money(parsed.net_amount)
+  const vat = money(parsed.vat_amount)
+  if (net === null || vat === null) return null
+  return Math.round((net + vat) * 100) / 100
 }
 
 export function checkDraft(
@@ -159,13 +159,13 @@ export function checkDraft(
   // P_15 may legitimately differ from the lines when carrying a prior balance,
   // so this is a prompt to confirm rather than a fault.
   const declared = money(parsed.gross_amount)
-  const computed = lineTotal(parsed)
+  const computed = statedTotal(parsed)
   if (declared !== null && computed !== null && Math.abs(declared - computed) >= 0.01) {
     const diff = (declared - computed).toFixed(2)
     findings.push({
       severity: 'warning',
       code: 'total-mismatch',
-      message: `Kwota należności (${declared.toFixed(2)}) różni się od sumy pozycji (${computed.toFixed(2)}) o ${diff}`,
+      message: `Kwota należności (${declared.toFixed(2)}) różni się od netto + VAT (${computed.toFixed(2)}) o ${diff}`,
       detail: 'Poprawne przy rozliczaniu wcześniejszych nadpłat lub niedopłat — potwierdź, że tak ma być.',
     })
   }

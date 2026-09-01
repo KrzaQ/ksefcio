@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { checkDraft, blockingFindings, lineTotal, validNip } from './draftChecks'
+import { checkDraft, blockingFindings, statedTotal, validNip } from './draftChecks'
 import type { InvoiceData } from './stores/invoices'
 
 const OUR_NIP = '9910439312'
@@ -135,13 +135,32 @@ describe('arithmetic', () => {
     expect(codes(findings)).not.toContain('total-mismatch')
   })
 
-  it('sums mixed rates', () => {
-    expect(lineTotal(parsed({
-      line_items: [
-        { description: 'a', net_amount: '100.00', vat_rate: '23' },
-        { description: 'b', net_amount: '100.00', vat_rate: '8' },
-      ],
-    }))).toBe(231)
+  it('adds the document\'s own net and tax', () => {
+    expect(statedTotal(parsed({ net_amount: '100.00', vat_amount: '8.00' }))).toBe(108)
+  })
+
+  it('does not flag a gross-quoted invoice', () => {
+    // Rent agreed at 3000.00 carries net 2439.02 and tax 560.98 computed "w
+    // stu". Recomputing the tax forward from that net gives 2999.99, so the
+    // check used to report a one-grosz discrepancy on every rent invoice —
+    // the always-firing warning gross pricing existed to avoid.
+    const findings = checkDraft(PLAIN_XML, parsed({
+      net_amount: '2439.02', vat_amount: '560.98', gross_amount: '3000.00',
+      line_items: [{ description: 'Najem', net_amount: '2439.02', vat_rate: '23' }],
+    }), CONTEXT)
+    expect(codes(findings)).not.toContain('total-mismatch')
+  })
+
+  it('still flags a genuine discrepancy', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({
+      net_amount: '2439.02', vat_amount: '560.98', gross_amount: '3500.00',
+    }), CONTEXT)
+    const finding = findings.find(f => f.code === 'total-mismatch')!
+    expect(finding.message).toContain('500.00')
+  })
+
+  it('says nothing when the document states no tax total', () => {
+    expect(statedTotal(parsed({ vat_amount: undefined as unknown as string }))).toBeNull()
   })
 })
 

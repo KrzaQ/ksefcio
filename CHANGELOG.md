@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-09-02
+
+### Fixed
+- The review screen reported a one-grosz discrepancy on every gross-quoted invoice. It recomputed the tax forward from each line's net instead of reading what the document states, so rent agreed at 3000.00 — net 2439.02, tax 560.98 by the "w stu" method — was reported as summing to 2999.99. The check now compares the amount due against the document's own net and tax totals, which is both correct and independent of how the price was quoted.
+
 ## [0.6.1] - 2026-09-02
 
 ### Added
@@ -113,7 +118,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/KrzaQ/ksefcio/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/KrzaQ/ksefcio/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KrzaQ/ksefcio/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/KrzaQ/ksefcio/compare/v0.5.1...v0.5.2
