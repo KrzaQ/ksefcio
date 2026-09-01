@@ -1,12 +1,10 @@
 services:
   ksefcio:
-    # Pinned deliberately: `latest` follows the tip of master, so a deploy would
-    # ship whatever happened to be pushed rather than a version that was
-    # released and tested. Bump this when you intend to upgrade.
-    #
-    # Note the tag has no `v`: the workflow's `type=semver,pattern={{version}}`
-    # strips it, so the git tag v0.5.1 publishes the image tag 0.5.1.
-    image: ghcr.io/krzaq/ksefcio:0.5.1
+    # `latest` is the newest tagged release — published by tag builds only, so
+    # it does not move when master does. Pin an explicit version instead to
+    # decide upgrades by hand; note the image tag has no `v` (the workflow's
+    # {{version}} pattern strips it, so v0.5.2 publishes as 0.5.2).
+    image: ghcr.io/krzaq/ksefcio:latest
     ports:
       - "127.0.0.1:8901:8000"
     volumes:

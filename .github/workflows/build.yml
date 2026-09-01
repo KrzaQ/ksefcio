@@ -29,8 +29,13 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # latest follows releases, not the tip of master. A branch build stamps
+          # BUILD_VERSION=dev, so pointing latest at one meant anything deploying
+          # `:latest` ran an image that could not name its own version — and that
+          # moved on every push, released or not. Branch builds still publish
+          # sha-<commit>, which is what they are useful for.
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
 

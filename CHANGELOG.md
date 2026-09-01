@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-09-01
+
+### Fixed
+- `ghcr.io/krzaq/ksefcio:latest` now follows releases rather than the tip of master. It was published by branch builds, which stamp `BUILD_VERSION=dev`, so deploying `:latest` ran an image that could not name its own version and moved on every push whether or not anything was released. Tag builds publish it now; branch builds still publish `sha-<commit>`.
+
 ## [0.5.1] - 2026-09-01
 
 ### Fixed
@@ -93,7 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/KrzaQ/ksefcio/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/KrzaQ/ksefcio/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KrzaQ/ksefcio/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/KrzaQ/ksefcio/compare/v0.3.2...v0.4.2
