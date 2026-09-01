@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-09-02
+
+### Added
+- Party addresses are now read from the invoice: `get_invoice` and `list_invoices` return `seller_address_line1` / `_line2` / `seller_country` and the buyer equivalents. Anything rendering an invoice can now take every field from the document rather than stitching the addresses in from a local contact record, which silently stops matching the moment that record is edited. Existing invoices get them from the XML already in their blob — no re-sync, no KSeF request.
+- The draft review screen shows both parties' addresses, and says so when the document has none. Nothing downstream validates an address, so this was the only place a wrong one could be caught, and it was not being shown.
+
 ## [0.6.0] - 2026-09-01
 
 ### Added
@@ -107,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/KrzaQ/ksefcio/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KrzaQ/ksefcio/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/KrzaQ/ksefcio/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/KrzaQ/ksefcio/compare/v0.5.0...v0.5.1

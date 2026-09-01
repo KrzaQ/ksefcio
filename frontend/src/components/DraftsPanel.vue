@@ -252,8 +252,23 @@ async function accept(draft: DecryptedDraft) {
           <dl class="grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm mb-3">
             <div><dt class="text-gray-500 inline">Numer:</dt> <dd class="inline text-gray-200">{{ draft.parsed.invoice_number || '—' }}</dd></div>
             <div><dt class="text-gray-500 inline">Data wystawienia:</dt> <dd class="inline text-gray-200">{{ draft.parsed.issue_date || '—' }}</dd></div>
-            <div><dt class="text-gray-500 inline">Sprzedawca:</dt> <dd class="inline text-gray-200">{{ draft.parsed.seller_name || '—' }} ({{ draft.parsed.seller_nip || '—' }})</dd></div>
-            <div><dt class="text-gray-500 inline">Nabywca:</dt> <dd class="inline text-gray-200">{{ draft.parsed.buyer_name || '—' }} ({{ draft.parsed.buyer_nip || '—' }})</dd></div>
+            <div>
+              <dt class="text-gray-500 inline">Sprzedawca:</dt>
+              <dd class="inline text-gray-200">{{ draft.parsed.seller_name || '—' }} ({{ draft.parsed.seller_nip || '—' }})</dd>
+              <dd v-if="draft.parsed.seller_address_line1" class="text-gray-400 text-xs">
+                {{ draft.parsed.seller_address_line1 }}<span v-if="draft.parsed.seller_address_line2">, {{ draft.parsed.seller_address_line2 }}</span>
+              </dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 inline">Nabywca:</dt>
+              <dd class="inline text-gray-200">{{ draft.parsed.buyer_name || '—' }} ({{ draft.parsed.buyer_nip || '—' }})</dd>
+              <!-- The address is on the document and nothing downstream checks it,
+                   so it has to be readable here or a wrong one goes out unseen. -->
+              <dd v-if="draft.parsed.buyer_address_line1" class="text-gray-400 text-xs">
+                {{ draft.parsed.buyer_address_line1 }}<span v-if="draft.parsed.buyer_address_line2">, {{ draft.parsed.buyer_address_line2 }}</span>
+              </dd>
+              <dd v-else class="text-amber-400/80 text-xs">brak adresu w dokumencie</dd>
+            </div>
             <div><dt class="text-gray-500 inline">Netto:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.net_amount || '—' }}</dd></div>
             <div><dt class="text-gray-500 inline">VAT:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.vat_amount || '—' }}</dd></div>
             <div><dt class="text-gray-500 inline">Brutto:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.gross_amount || '—' }} {{ draft.parsed.currency || '' }}</dd></div>

@@ -84,6 +84,16 @@ export interface InvoiceData {
   seller_nip: string
   buyer_name: string
   buyer_nip: string
+  //: The address as the invoice states it. Rendering these rather than a local
+  //: contact record is what keeps a visualisation faithful to the document —
+  //: and means a counterparty who moves does not retroactively alter old
+  //: invoices, which is correct for a record of what was issued.
+  seller_address_line1?: string
+  seller_address_line2?: string
+  seller_country?: string
+  buyer_address_line1?: string
+  buyer_address_line2?: string
+  buyer_country?: string
   issue_date: string
   net_amount: string
   vat_amount: string

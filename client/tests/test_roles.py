@@ -77,3 +77,75 @@ def test_role_survives_correction_folding():
 def test_summary_exposes_role():
     eff = fold_corrections([_inv("S", seller_nip=THEIR_NIP)])[0]
     assert effective_to_summary(eff)["role"] == ROLE_BUYER
+
+
+# --- Party addresses from the embedded XML ---
+#
+# The frontend parser did not extract these until 0.6.1, so every invoice synced
+# before then carries names and NIPs but no address. Re-reading the blob gets
+# them for the whole existing corpus with no re-sync and no KSeF request — which
+# matters because a PDF stitched from a local contact record silently stops
+# matching the document the moment that record is edited.
+
+ADDRESSED_XML = """<?xml version="1.0"?>
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Podmiot1>
+    <DaneIdentyfikacyjne><NIP>9910439312</NIP><Nazwa>Sprzedawca</Nazwa></DaneIdentyfikacyjne>
+    <Adres><KodKraju>PL</KodKraju><AdresL1>ul. Sosnowa 14/3</AdresL1><AdresL2>30-215 Krakow</AdresL2></Adres>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne><NIP>9938949317</NIP><Nazwa>Nabywca</Nazwa></DaneIdentyfikacyjne>
+    <Adres><KodKraju>PL</KodKraju><AdresL1>ul. Lipowa 8</AdresL1><AdresL2>61-108 Poznan</AdresL2></Adres>
+    <AdresKoresp><KodKraju>PL</KodKraju><AdresL1>skrytka 5</AdresL1></AdresKoresp>
+  </Podmiot2>
+  <Fa><RodzajFaktury>VAT</RodzajFaktury></Fa>
+</Faktura>"""
+
+
+def test_addresses_are_backfilled_from_the_blob():
+    from ksefcio_client.invoice import enrich_from_xml
+    data = {"xml": ADDRESSED_XML}
+    enrich_from_xml(data)
+    assert data["seller_address_line1"] == "ul. Sosnowa 14/3"
+    assert data["seller_address_line2"] == "30-215 Krakow"
+    assert data["seller_country"] == "PL"
+    assert data["buyer_address_line1"] == "ul. Lipowa 8"
+    assert data["buyer_address_line2"] == "61-108 Poznan"
+
+
+def test_the_registered_address_wins_over_a_correspondence_one():
+    """A party may carry both; the invoice was issued to the registered one."""
+    from ksefcio_client.invoice import enrich_from_xml
+    data = {"xml": ADDRESSED_XML}
+    enrich_from_xml(data)
+    assert data["buyer_address_line1"] == "ul. Lipowa 8"
+
+
+def test_a_value_already_present_is_not_overwritten():
+    """enrich_from_xml fills gaps; once the parser sets these, it defers."""
+    from ksefcio_client.invoice import enrich_from_xml
+    data = {"xml": ADDRESSED_XML, "buyer_address_line1": "z parsera"}
+    enrich_from_xml(data)
+    assert data["buyer_address_line1"] == "z parsera"
+
+
+def test_a_party_without_an_address_stays_absent():
+    from ksefcio_client.invoice import enrich_from_xml
+    xml = ADDRESSED_XML.replace(
+        "<Adres><KodKraju>PL</KodKraju><AdresL1>ul. Lipowa 8</AdresL1><AdresL2>61-108 Poznan</AdresL2></Adres>", "")
+    data = {"xml": xml}
+    enrich_from_xml(data)
+    # Not inherited from the seller, which a document-wide search would do.
+    assert "buyer_address_line1" not in data
+    assert data["seller_address_line1"] == "ul. Sosnowa 14/3"
+
+
+def test_summary_carries_the_addresses():
+    from ksefcio_client.invoice import enrich_from_xml
+    data = {"xml": ADDRESSED_XML, "seller_nip": THEIR_NIP, "invoice_type": "VAT"}
+    enrich_from_xml(data)
+    inv = DecryptedInvoice.from_row(
+        OUR_NIP, {"ksef_ref": "R", "id": 1, "paid": False, "ignored": False}, data)
+    summary = effective_to_summary(fold_corrections([inv])[0])
+    assert summary["buyer_address_line1"] == "ul. Lipowa 8"
+    assert summary["seller_address_line2"] == "30-215 Krakow"

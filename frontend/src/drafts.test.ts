@@ -74,3 +74,44 @@ describe('draft rendering', () => {
     expect(parsed.corrects_ksef_ref).toBeUndefined()
   })
 })
+
+
+// --- Party addresses ---
+//
+// The address is on the document, nothing downstream validates it, and the
+// review screen is the only place a wrong one can be caught — so it has to be
+// extracted before it can be shown.
+
+describe('party addresses', () => {
+  const parsed = parseInvoiceXml(SAMPLE, 'draft-1')
+
+  it('reads both parties addresses from the document', () => {
+    expect(parsed.seller_address_line1).toBe('ul. Sosnowa 14/3')
+    expect(parsed.seller_address_line2).toBe('30-215 Krakow')
+    expect(parsed.seller_country).toBe('PL')
+    expect(parsed.buyer_address_line1).toBe('ul. Lipowa 8')
+    expect(parsed.buyer_address_line2).toBe('61-108 Poznan')
+  })
+
+  it('does not let one party inherit the others address', () => {
+    // Scoped lookup, not a document-wide search: a buyer with no Adres must
+    // come back empty rather than silently showing the seller's.
+    const noBuyerAddress = SAMPLE.replace(
+      /<Podmiot2>[\s\S]*?<\/Podmiot2>/,
+      `<Podmiot2><DaneIdentyfikacyjne><NIP>9938949317</NIP><Nazwa>X</Nazwa></DaneIdentyfikacyjne><JST>2</JST><GV>2</GV></Podmiot2>`,
+    )
+    const p = parseInvoiceXml(noBuyerAddress, 'draft-2')
+    expect(p.buyer_address_line1).toBeUndefined()
+    expect(p.seller_address_line1).toBe('ul. Sosnowa 14/3')
+  })
+
+  it('prefers the registered address over a correspondence one', () => {
+    // A party may carry both; the invoice was issued to the registered one.
+    const withKoresp = SAMPLE.replace(
+      '</Adres>\n    <!-- JST and GV are both required',
+      '</Adres>\n    <AdresKoresp><KodKraju>PL</KodKraju><AdresL1>skrytka 5</AdresL1></AdresKoresp>\n    <!-- JST and GV are both required',
+    )
+    const p = parseInvoiceXml(withKoresp, 'draft-3')
+    expect(p.buyer_address_line1).toBe('ul. Lipowa 8')
+  })
+})

@@ -77,6 +77,8 @@ def enrich_from_xml(data: dict) -> dict:
         if v:
             data["correction_reason"] = v
 
+    _enrich_party_addresses(root, data)
+
     dane = fa.find("{*}DaneFaKorygowanej")
     if dane is not None:
         if data.get("corrects_ksef_ref") is None:
@@ -93,6 +95,39 @@ def enrich_from_xml(data: dict) -> dict:
                 data["corrects_issue_date"] = v
 
     return data
+
+
+#: FA(3) party element -> the prefix its fields carry in the flat invoice dict.
+_PARTY_ELEMENTS = (("Podmiot1", "seller"), ("Podmiot2", "buyer"))
+
+
+def _enrich_party_addresses(root: ET.Element, data: dict) -> None:
+    """Fill in the parties' addresses from the embedded XML.
+
+    The frontend parser did not extract these until recently, so invoices synced
+    before then carry names and NIPs but no address. Re-reading the blob's XML
+    gets them for the whole existing corpus without a re-sync or a single KSeF
+    request.
+
+    `Adres` specifically, not `AdresKoresp`: a party may carry both, and the
+    registered address is the one the invoice was issued to.
+    """
+    for element, prefix in _PARTY_ELEMENTS:
+        party = root.find(f".//{{*}}{element}")
+        if party is None:
+            continue
+        adres = party.find("{*}Adres")
+        if adres is None:
+            continue
+        for field_name, tag in (
+            (f"{prefix}_address_line1", "AdresL1"),
+            (f"{prefix}_address_line2", "AdresL2"),
+            (f"{prefix}_country", "KodKraju"),
+        ):
+            if data.get(field_name) is None:
+                value = _child_text(adres, tag)
+                if value:
+                    data[field_name] = value
 
 
 ROLE_SELLER = "seller"  # we issued it — a receivable
@@ -265,8 +300,14 @@ def effective_to_summary(eff: EffectiveInvoice) -> dict[str, Any]:
         "due_date": d.get("due_date"),
         "seller_name": d.get("seller_name"),
         "seller_nip": d.get("seller_nip"),
+        "seller_address_line1": d.get("seller_address_line1"),
+        "seller_address_line2": d.get("seller_address_line2"),
+        "seller_country": d.get("seller_country"),
         "buyer_name": d.get("buyer_name"),
         "buyer_nip": d.get("buyer_nip"),
+        "buyer_address_line1": d.get("buyer_address_line1"),
+        "buyer_address_line2": d.get("buyer_address_line2"),
+        "buyer_country": d.get("buyer_country"),
         "currency": d.get("currency"),
         "net_amount": eff.net_amount,
         "vat_amount": eff.vat_amount,

@@ -29,6 +29,31 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
   // Detect FA variant: 2 or 3 (field mapping differs)
   const variant = parseInt(text(doc, 'WariantFormularza')) || 2
 
+  /**
+   * A party's registered address.
+   *
+   * `Adres` specifically, not `AdresKoresp` — parties may carry both, and the
+   * registered one is what the invoice is issued to. Scoped to the party
+   * element rather than searched document-wide, or the buyer would inherit the
+   * seller's address whenever its own is absent.
+   */
+  function partyAddress(party: Element | null): {
+    line1: string; line2: string; country: string
+  } {
+    const empty = { line1: '', line2: '', country: '' }
+    if (!party) return empty
+    let adres: Element | null = null
+    for (const child of party.children) {
+      if (child.localName === 'Adres') { adres = child; break }
+    }
+    if (!adres) return empty
+    return {
+      line1: childText(adres, 'AdresL1'),
+      line2: childText(adres, 'AdresL2'),
+      country: childText(adres, 'KodKraju'),
+    }
+  }
+
   // Seller (Podmiot1)
   const podmiot1 = find(doc, 'Podmiot1')
   let sellerNip = ''
@@ -38,6 +63,7 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
     sellerName = text(podmiot1, 'Nazwa')
       || `${text(podmiot1, 'ImiePierwsze')} ${text(podmiot1, 'Nazwisko')}`.trim()
   }
+  const sellerAddress = partyAddress(podmiot1)
 
   // Buyer (Podmiot2)
   const podmiot2 = find(doc, 'Podmiot2')
@@ -48,6 +74,7 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
     buyerName = text(podmiot2, 'Nazwa')
       || `${text(podmiot2, 'ImiePierwsze')} ${text(podmiot2, 'Nazwisko')}`.trim()
   }
+  const buyerAddress = partyAddress(podmiot2)
 
   // Invoice header (Fa) — use childText to avoid hitting FaWiersz fields
   const fa = find(doc, 'Fa')
@@ -146,8 +173,14 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
     invoice_number: invoiceNumber,
     seller_name: sellerName,
     seller_nip: sellerNip,
+    seller_address_line1: sellerAddress.line1 || undefined,
+    seller_address_line2: sellerAddress.line2 || undefined,
+    seller_country: sellerAddress.country || undefined,
     buyer_name: buyerName,
     buyer_nip: buyerNip,
+    buyer_address_line1: buyerAddress.line1 || undefined,
+    buyer_address_line2: buyerAddress.line2 || undefined,
+    buyer_country: buyerAddress.country || undefined,
     issue_date: issueDate,
     net_amount: netTotal.toFixed(2),
     vat_amount: vatTotal.toFixed(2),
