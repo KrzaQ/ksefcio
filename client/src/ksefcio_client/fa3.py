@@ -239,7 +239,14 @@ class Invoice:
     buyer: Party
     lines: list[LineItem] = field(default_factory=list)
     currency: str = "PLN"
+    #: P_6 — when the goods were delivered or the service performed, if that is
+    #: a single date. Mutually exclusive with the period below: FA(3) offers one
+    #: or the other, not both.
     sale_date: date | None = None
+    #: OkresFa — the period the invoice covers, for continuous supply (art. 19a
+    #: ust. 3), which is what monthly rent is. Use instead of sale_date.
+    period_from: date | None = None
+    period_to: date | None = None
     due_date: date | None = None
     bank_account: str | None = None
     payment_method: str | None = "6"  # przelew
@@ -365,6 +372,18 @@ def _validate_input(inv: Invoice) -> None:
     if inv.due_date and inv.due_date < inv.issue_date:
         raise Fa3Error("due_date is before issue_date")
 
+    # FA(3) offers a single delivery date or a period, never both.
+    has_period = inv.period_from is not None or inv.period_to is not None
+    if inv.sale_date and has_period:
+        raise Fa3Error(
+            "pass either sale_date (a single delivery date, P_6) or "
+            "period_from/period_to (the period covered, OkresFa) — not both"
+        )
+    if has_period and not (inv.period_from and inv.period_to):
+        raise Fa3Error("a period needs both period_from and period_to")
+    if inv.period_from and inv.period_to and inv.period_to < inv.period_from:
+        raise Fa3Error("period_to is before period_from")
+
     # Adnotacje declares whether the invoice carries exempt supplies, and that
     # declaration has to match the lines. Getting it wrong is not caught by the
     # schema — both branches are structurally valid — so it is caught here.
@@ -417,6 +436,10 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
     _sub(fa, "P_2", inv.number)
     if inv.sale_date:
         _sub(fa, "P_6", inv.sale_date.isoformat())
+    elif inv.period_from and inv.period_to:
+        period = _sub(fa, "OkresFa")
+        _sub(period, "P_6_Od", inv.period_from.isoformat())
+        _sub(period, "P_6_Do", inv.period_to.isoformat())
 
     # Bucket the lines by rate, then emit the pairs in schema order.
     net_by_element: dict[str, Decimal] = {}

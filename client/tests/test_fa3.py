@@ -390,3 +390,55 @@ def test_rejects_a_line_priced_both_ways():
 def test_rejects_a_line_with_no_price():
     with pytest.raises(Fa3Error, match="no price"):
         build_invoice_xml(make(lines=[LineItem("x", 1)]))
+
+
+# --- When the supply happened ---
+#
+# FA(3) offers a single date (P_6) or a period (OkresFa), never both. The period
+# form exists for continuous supply under art. 19a ust. 3, which is what monthly
+# rent is — so for rent it is the more accurate of the two, not merely an option.
+
+
+def test_sale_date_becomes_p6():
+    root = parse(build_invoice_xml(make(sale_date=date(2026, 8, 29))))
+    assert text(root, "f:Fa/f:P_6") == "2026-08-29"
+
+
+def test_a_period_becomes_okresfa():
+    inv = make(period_from=date(2026, 9, 1), period_to=date(2026, 9, 30))
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Fa/f:OkresFa/f:P_6_Od") == "2026-09-01"
+    assert text(root, "f:Fa/f:OkresFa/f:P_6_Do") == "2026-09-30"
+    assert text(root, "f:Fa/f:P_6") is None
+
+
+def test_a_period_validates():
+    assert validate_xml(build_invoice_xml(
+        make(period_from=date(2026, 9, 1), period_to=date(2026, 9, 30)))) == []
+
+
+def test_rejects_a_date_and_a_period_together():
+    """The schema offers one or the other; sending both is not a near miss."""
+    with pytest.raises(Fa3Error, match="not both"):
+        build_invoice_xml(make(sale_date=date(2026, 9, 1),
+                               period_from=date(2026, 9, 1), period_to=date(2026, 9, 30)))
+
+
+def test_rejects_half_a_period():
+    with pytest.raises(Fa3Error, match="both period_from and period_to"):
+        build_invoice_xml(make(period_from=date(2026, 9, 1)))
+
+
+def test_rejects_a_backwards_period():
+    with pytest.raises(Fa3Error, match="period_to is before"):
+        build_invoice_xml(make(period_from=date(2026, 9, 30), period_to=date(2026, 9, 1)))
+
+
+def test_seller_may_be_a_person_rather_than_a_company():
+    """TPodmiot1.Nazwa is documented "Imie i nazwisko lub nazwa" — one field for
+    either, so a sole trader can invoice under their own name on some series and
+    a trading name on others."""
+    inv = make(seller=Party("9910439312", "Pawel Zakrzewski", Address("ul. Sosnowa 14/3")))
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Podmiot1/f:DaneIdentyfikacyjne/f:Nazwa") == "Pawel Zakrzewski"
+    assert validate_xml(build_invoice_xml(inv)) == []
