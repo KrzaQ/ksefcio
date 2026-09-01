@@ -19,6 +19,8 @@ const actionErrorDetails = ref<string[]>([])
 const confirmingAccept = ref<string | null>(null)
 const sendProgress = ref('')
 const sent = ref<SendResult | null>(null)
+/** Set when the invoice was issued but could not be fetched back locally. */
+const sentButNotDownloaded = ref(false)
 /** Draft ids whose blocking findings the user has explicitly accepted. */
 const acknowledged = ref<Set<string>>(new Set())
 
@@ -116,6 +118,7 @@ async function accept(draft: DecryptedDraft) {
   busy.value = draft.draft_id
   clearError()
   sent.value = null
+  sentButNotDownloaded.value = false
   try {
     if (!auth.ksefAccessToken) {
       sendProgress.value = 'Uwierzytelnianie w KSeF...'
@@ -143,8 +146,10 @@ async function accept(draft: DecryptedDraft) {
     try {
       await invoices.redownloadInvoices([result.ksefNumber])
     } catch {
-      // Non-fatal: the invoice is issued either way and the next sync will find
-      // it. Surfacing this as an error would wrongly suggest the send failed.
+      // Non-fatal — the invoice is issued either way — but not silent. Anything
+      // reconciling against the local store would otherwise see no invoice and
+      // conclude the draft was rejected, and could hand out its number again.
+      sentButNotDownloaded.value = true
       invoices.fetchInvoices().catch(() => {})
     }
   } catch (e) {
@@ -184,6 +189,10 @@ async function accept(draft: DecryptedDraft) {
         <div v-if="sent.invoiceNumber"><dt class="inline text-green-400/70">Numer faktury:</dt> <dd class="inline">{{ sent.invoiceNumber }}</dd></div>
         <div v-if="sent.acquisitionDate"><dt class="inline text-green-400/70">Przyjęto:</dt> <dd class="inline">{{ sent.acquisitionDate }}</dd></div>
       </dl>
+      <p v-if="sentButNotDownloaded" class="mt-2 text-xs text-amber-300 border-l-2 border-amber-600 pl-2">
+        Nie udało się pobrać wystawionej faktury do ksefcio — zsynchronizuj, żeby
+        pojawiła się w Należnościach.
+      </p>
       <a v-if="sent.upoDownloadUrl" :href="sent.upoDownloadUrl" target="_blank" rel="noopener"
         class="inline-block mt-2 text-xs underline hover:text-green-200">Pobierz UPO</a>
       <button @click="sent = null" class="ml-3 text-xs text-green-400/60 hover:text-green-300 underline">ukryj</button>

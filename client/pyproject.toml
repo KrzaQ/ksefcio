@@ -13,6 +13,7 @@ dependencies = [
 [project.scripts]
 ksefcio-agent = "ksefcio_client.agent:main"
 ksefcio-mcp = "ksefcio_client.mcp_shim:main"
+ksefcio = "ksefcio_client.cli:main"
 
 [dependency-groups]
 dev = [

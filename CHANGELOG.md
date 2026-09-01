@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `ksefcio` command line — a third entry point over the same tools the MCP shim uses, for programs rather than models. JSON on stdout and nothing else, diagnostics on stderr, and exit codes that distinguish a missing agent (3) from a backend failure (4) from invalid input (5), so a caller can act on the difference without parsing error text. Structured arguments arrive as JSON via `--json`, `--json-file` or `--json-file -`.
+- Invoice lines can be priced gross as well as net (`unit_price_gross` / `gross_amount`). Some prices are agreed as a round gross figure and are unreachable from the net side — at 23% nothing yields exactly 3000.00, since 2439.02 gives 2999.99 and 2439.03 gives 3000.01. The tax is then computed from the gross ("w stu"), which lands on the agreed figure exactly and avoids a permanent total-mismatch warning on the review screen.
+- Input is normalised before it reaches the FA(3) builder: NIPs written with dashes or a `PL` prefix, bank accounts with spaces, payment methods and VAT rates given by name (`przelew`, `zwolniony`, `23%`). Applied below both the MCP shim and the CLI, so every caller gets it identically.
+
+### Changed
+- If the invoice cannot be fetched back into ksefcio after a successful send, the success panel says so and suggests syncing, rather than failing over silently. Anything reconciling against the local store would otherwise see no invoice and conclude the draft had been rejected.
+
 ## [0.4.2] - 2026-09-01
 
 ### Added

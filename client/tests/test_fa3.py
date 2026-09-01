@@ -304,3 +304,89 @@ def test_rejects_an_unknown_kind_of_basis():
 def test_rejects_an_empty_basis():
     with pytest.raises(Fa3Error, match="must not be empty"):
         build_invoice_xml(exempt_invoice(exemption=VatExemption("   ")))
+
+
+# --- Gross-quoted lines ---
+#
+# Rent is agreed as a round gross figure, and such figures are often unreachable
+# from the net side: at 23%, net 2439.02 gives gross 2999.99 and 2439.03 gives
+# 3000.01, so 3000.00 has no net preimage. Computing the tax from the gross
+# instead lands on it exactly. Without this the only way to state the agreed
+# price would be a total_due override, which trips the review screen's
+# total-mismatch warning on every single invoice — training the user to ignore
+# the one check that has no backstop.
+
+
+def test_gross_quoted_line_hits_the_agreed_figure_exactly():
+    inv = make(lines=[LineItem("Najem lokalu", 1, unit_price_gross="3000.00")])
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Fa/f:P_13_1") == "2439.02"   # net
+    assert text(root, "f:Fa/f:P_14_1") == "560.98"    # tax, w stu
+    assert text(root, "f:Fa/f:P_15") == "3000.00"     # the agreed price
+
+
+def test_the_same_figure_is_unreachable_net_first():
+    """Pins the arithmetic that makes gross pricing necessary."""
+    assert make(lines=[LineItem("x", 1, "2439.02")]).line_total() == Decimal("2999.99")
+    assert make(lines=[LineItem("x", 1, "2439.03")]).line_total() == Decimal("3000.01")
+
+
+def test_gross_quoted_line_raises_no_total_mismatch():
+    inv = make(lines=[LineItem("Najem", 1, unit_price_gross="3000.00")],
+               total_due="3000.00")
+    assert inv.total_mismatch() is None
+
+
+def test_gross_amount_may_be_given_directly():
+    inv = make(lines=[LineItem("Najem", 3, gross_amount="3000.00")])
+    assert inv.line_total() == Decimal("3000.00")
+
+
+def test_gross_quoted_line_validates():
+    assert validate_xml(build_invoice_xml(
+        make(lines=[LineItem("Najem", 1, unit_price_gross="3000.00")]))) == []
+
+
+def test_unit_net_price_is_derived_for_a_gross_line():
+    root = parse(build_invoice_xml(make(lines=[LineItem("Najem", 1, unit_price_gross="3000.00")])))
+    assert text(root, "f:Fa/f:FaWiersz/f:P_9A") == "2439.02"
+    assert text(root, "f:Fa/f:FaWiersz/f:P_11") == "2439.02"
+
+
+def test_net_and_gross_lines_coexist_on_one_invoice():
+    inv = make(lines=[
+        LineItem("Najem", 1, unit_price_gross="3000.00"),   # 2439.02 + 560.98
+        LineItem("Media", 1, "100.00"),                      # 100.00 + 23.00
+    ])
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Fa/f:P_13_1") == "2539.02"
+    # Summed per line, not recomputed from the net total: 2539.02 x 23% would
+    # round to 583.97, which is not what either line actually bears.
+    assert text(root, "f:Fa/f:P_14_1") == "583.98"
+    assert text(root, "f:Fa/f:P_15") == "3123.00"
+
+
+def test_gross_pricing_works_at_other_rates():
+    inv = make(lines=[LineItem("Reduced", 1, unit_price_gross="108.00", vat_rate="8")])
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Fa/f:P_13_2") == "100.00"
+    assert text(root, "f:Fa/f:P_14_2") == "8.00"
+
+
+def test_gross_pricing_on_an_exempt_line_adds_no_tax():
+    inv = make(lines=[LineItem("Najem mieszkaniowy", 1, unit_price_gross="2500.00", vat_rate="zw")],
+               exemption=RESIDENTIAL_RENT)
+    root = parse(build_invoice_xml(inv))
+    assert text(root, "f:Fa/f:P_13_7") == "2500.00"
+    assert text(root, "f:Fa/f:P_15") == "2500.00"
+
+
+def test_rejects_a_line_priced_both_ways():
+    with pytest.raises(Fa3Error, match="both"):
+        build_invoice_xml(make(lines=[
+            LineItem("x", 1, "100.00", unit_price_gross="123.00")]))
+
+
+def test_rejects_a_line_with_no_price():
+    with pytest.raises(Fa3Error, match="no price"):
+        build_invoice_xml(make(lines=[LineItem("x", 1)]))

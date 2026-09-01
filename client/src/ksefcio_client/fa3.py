@@ -164,26 +164,71 @@ class Party:
 
 @dataclass(frozen=True)
 class LineItem:
-    """One invoice line.
+    """One invoice line, priced either net or gross.
 
-    `net_amount` defaults to quantity x unit_price, which is what it is on almost
-    every invoice; pass it explicitly when a discount or rounding makes it differ.
+    Net-quoted is the default and the usual case. Gross-quoted exists because
+    some prices are agreed as a round gross figure — rent, most obviously — and
+    such a figure is often unreachable from the net side: no net value yields a
+    gross of exactly 3000.00 at 23%, since 2439.02 gives 2999.99 and 2439.03
+    gives 3000.01. Computing the tax from the gross instead ("w stu",
+    gross x rate/(100+rate)) lands on it exactly, and is the ordinary method
+    when the agreed price is the gross one.
+
+    Amounts default to quantity x unit price; pass the total explicitly when a
+    discount or rounding makes it differ.
     """
+    # Order preserved from before gross pricing existed, so positional call
+    # sites keep meaning what they did.
     name: str
-    quantity: Decimal | str | int
-    unit_price_net: Decimal | str | int
+    quantity: Decimal | str | int = 1
+    unit_price_net: Decimal | str | int | None = None
     vat_rate: str = BASIC
     unit: str | None = None
     net_amount: Decimal | str | None = None
+    unit_price_gross: Decimal | str | int | None = None
+    gross_amount: Decimal | str | None = None
 
-    def resolved_net(self) -> Decimal:
-        if self.net_amount is not None:
-            return _money(self.net_amount, "net_amount")
+    @property
+    def is_gross_quoted(self) -> bool:
+        return self.unit_price_gross is not None or self.gross_amount is not None
+
+    def _quantity(self) -> Decimal:
         # Via _decimal so a non-numeric value from a caller becomes a Fa3Error
         # naming the field, not a bare decimal.InvalidOperation.
-        qty = _decimal(self.quantity, f"line {self.name!r}: quantity")
+        return _decimal(self.quantity, f"line {self.name!r}: quantity")
+
+    def resolved_gross(self) -> Decimal:
+        """Only meaningful for a gross-quoted line."""
+        if self.gross_amount is not None:
+            return _money(self.gross_amount, f"line {self.name!r}: gross_amount")
+        price = _decimal(self.unit_price_gross, f"line {self.name!r}: unit_price_gross")
+        return (self._quantity() * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    def resolved_vat(self) -> Decimal:
+        """Tax on this line, computed from whichever side the price was agreed."""
+        if self.is_gross_quoted:
+            return _vat_from_gross(self.resolved_gross(), self.vat_rate)
+        return _vat_of(self.resolved_net(), self.vat_rate)
+
+    def resolved_net(self) -> Decimal:
+        if self.is_gross_quoted:
+            gross = self.resolved_gross()
+            return gross - _vat_from_gross(gross, self.vat_rate)
+        if self.net_amount is not None:
+            return _money(self.net_amount, f"line {self.name!r}: net_amount")
         price = _decimal(self.unit_price_net, f"line {self.name!r}: unit_price_net")
-        return (qty * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return (self._quantity() * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    def unit_net_price(self) -> Decimal:
+        """P_9A. For a gross-quoted line this is derived, so for quantities above
+        one it can differ from net/quantity by a grosz — ordinary on invoices,
+        and the line total stays authoritative."""
+        qty = self._quantity()
+        if qty == 0:
+            return Decimal("0.00")
+        if self.is_gross_quoted:
+            return (self.resolved_net() / qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return _money(self.unit_price_net, f"line {self.name!r}: unit_price_net")
 
 
 @dataclass
@@ -214,8 +259,7 @@ class Invoice:
         """Gross total of the lines alone, ignoring any total_due override."""
         total = Decimal("0.00")
         for line in self.lines:
-            net = line.resolved_net()
-            total += net + _vat_of(net, line.vat_rate)
+            total += line.resolved_net() + line.resolved_vat()
         return total.quantize(Decimal("0.01"))
 
     def resolved_total(self) -> Decimal:
@@ -241,6 +285,14 @@ def _vat_of(net: Decimal, rate: str) -> Decimal:
     if fraction is None:
         return Decimal("0.00")
     return (net * fraction).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _vat_from_gross(gross: Decimal, rate: str) -> Decimal:
+    """Tax contained in a gross amount — the "w stu" method, rate/(100+rate)."""
+    fraction = RATE_FRACTION.get(rate)
+    if fraction is None:
+        return Decimal("0.00")
+    return (gross * fraction / (1 + fraction)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
@@ -295,6 +347,16 @@ def _validate_input(inv: Invoice) -> None:
             )
         if not line.name.strip():
             raise Fa3Error(f"line {i}: name must not be empty")
+        net_given = line.unit_price_net is not None or line.net_amount is not None
+        if net_given and line.is_gross_quoted:
+            raise Fa3Error(
+                f"line {i}: priced both ways — pass either unit_price_net/net_amount "
+                "or unit_price_gross/gross_amount, not both"
+            )
+        if not net_given and not line.is_gross_quoted:
+            raise Fa3Error(
+                f"line {i}: no price — pass unit_price_net or unit_price_gross"
+            )
     if inv.payment_method is not None and inv.payment_method not in PAYMENT_METHODS:
         raise Fa3Error(
             f"payment_method {inv.payment_method!r} is not a FA(3) code "
@@ -364,8 +426,9 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
         net = line.resolved_net()
         net_by_element[net_el] = net_by_element.get(net_el, Decimal("0.00")) + net
         if vat_el:
-            vat = _vat_of(net, line.vat_rate)
-            vat_by_element[vat_el] = vat_by_element.get(vat_el, Decimal("0.00")) + vat
+            # Per-line, then summed: recomputing from the net total would undo
+            # the w-stu tax of a gross-quoted line.
+            vat_by_element[vat_el] = vat_by_element.get(vat_el, Decimal("0.00")) + line.resolved_vat()
 
     for element in TOTALS_ORDER:
         if element in net_by_element:
@@ -404,7 +467,7 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
         if line.unit:
             _sub(row, "P_8A", line.unit)
         _sub(row, "P_8B", str(line.quantity))
-        _sub(row, "P_9A", _fmt(_money(line.unit_price_net, "unit_price_net")))
+        _sub(row, "P_9A", _fmt(line.unit_net_price()))
         _sub(row, "P_11", _fmt(line.resolved_net()))
         _sub(row, "P_12", line.vat_rate)
 

@@ -20,7 +20,7 @@ from ksefcio_client.invoice import (
     enrich_from_xml,
     fold_corrections,
 )
-from ksefcio_client import fa3, numbering
+from ksefcio_client import fa3, normalize, numbering
 from ksefcio_client.ksef_backend import KsefcioBackend
 from ksefcio_client.numbering import discover_series
 
@@ -287,6 +287,16 @@ async def create_invoice(
     """Generate an FA(3) invoice and store it as a draft awaiting review."""
     _validate_nip(state, nip)
 
+    # Callers write NIPs with dashes, IBANs with spaces and payment methods by
+    # name. Cleaning it here rather than in each caller keeps the shim, the CLI
+    # and anything else consistent — and stops each of them getting it slightly
+    # differently.
+    buyer = normalize.party(buyer)
+    seller = normalize.party(seller)
+    lines = [normalize.line(line) for line in lines]
+    bank_account = normalize.bank_account(bank_account)
+    payment_method = normalize.payment_method(payment_method)
+
     if not number and not number_template:
         raise ValueError("pass either number or number_template")
 
@@ -324,10 +334,12 @@ async def create_invoice(
             fa3.LineItem(
                 name=str(line.get("name", "")),
                 quantity=line.get("quantity", 1),
-                unit_price_net=line.get("unit_price_net", "0.00"),
-                vat_rate=str(line.get("vat_rate", fa3.BASIC)),
+                unit_price_net=line.get("unit_price_net"),
+                vat_rate=str(line.get("vat_rate") or fa3.BASIC),
                 unit=line.get("unit"),
                 net_amount=line.get("net_amount"),
+                unit_price_gross=line.get("unit_price_gross"),
+                gross_amount=line.get("gross_amount"),
             )
             for line in lines
         ],
