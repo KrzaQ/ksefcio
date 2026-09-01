@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-09-01
+
 ### Added
 - Sync range picker: choose a granularity (miesiąc / kwartał / rok) and step through periods with ◀ ▶, so "poprzedni kwartał" or "zeszły rok" is a click rather than two dates typed by hand. Rolling shortcuts (ostatnie 3 / 12 miesięcy) sit alongside, since a window ending today is not calendar-aligned and stepping cannot express it. The explicit od/do inputs remain for anything irregular.
 - The picker shows how many KSeF requests a range would cost, and warns past eight. The metadata budget is 20 an hour and a year of both directions spends eight of them, which was previously something you discovered by being locked out for the rest of the hour.
@@ -105,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/KrzaQ/ksefcio/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/KrzaQ/ksefcio/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/KrzaQ/ksefcio/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KrzaQ/ksefcio/compare/v0.4.2...v0.5.0
