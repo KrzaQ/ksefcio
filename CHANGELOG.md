@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-09-01
+
 ### Fixed
 - The review screen asked a cash invoice for a bank account. Cash has nowhere to pay, so the warning fired on every such invoice — and a finding that always fires is one that gets ignored, which this screen cannot afford given nothing downstream checks invoice content at all. The check now only applies to payment methods that move money to an account.
 
@@ -91,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI/CD pipeline: GitHub Actions builds and pushes Docker images to `ghcr.io/krzaq/ksefcio` on push to main and on version tags.
 - Version + commit SHA baked into the build and shown in the footer.
 
-[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/KrzaQ/ksefcio/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/KrzaQ/ksefcio/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/KrzaQ/ksefcio/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/KrzaQ/ksefcio/compare/v0.3.2...v0.4.2
 [0.3.2]: https://github.com/KrzaQ/ksefcio/compare/v0.3.1...v0.3.2
