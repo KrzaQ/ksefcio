@@ -171,3 +171,31 @@ describe('validNip', () => {
     expect(validNip(nip)).toBe(false)
   })
 })
+
+describe('payment method and the account check', () => {
+  const cash = PLAIN_XML.replace('<Fa>', '<Fa><Platnosc><FormaPlatnosci>1</FormaPlatnosci></Platnosc>')
+  const transfer = PLAIN_XML.replace('<Fa>', '<Fa><Platnosc><FormaPlatnosci>6</FormaPlatnosci></Platnosc>')
+
+  it('does not ask a cash invoice for a bank account', () => {
+    // Cash has nowhere to pay. Warning here would fire on every such invoice,
+    // and a finding that always fires is one that gets ignored.
+    const findings = checkDraft(cash, parsed({ due_date: '2026-09-15' }), CONTEXT)
+    expect(codes(findings)).not.toContain('no-bank-account')
+  })
+
+  it('still asks a transfer invoice for one', () => {
+    const findings = checkDraft(transfer, parsed({ due_date: '2026-09-15' }), CONTEXT)
+    expect(codes(findings)).toContain('no-bank-account')
+  })
+
+  it('asks when the payment method is not stated at all', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ due_date: '2026-09-15' }), CONTEXT)
+    expect(codes(findings)).toContain('no-bank-account')
+  })
+
+  it('stays quiet when a transfer invoice has an account', () => {
+    const findings = checkDraft(transfer, parsed({
+      due_date: '2026-09-15', bank_account: '61109010140000071219812874' }), CONTEXT)
+    expect(codes(findings)).not.toContain('no-bank-account')
+  })
+})

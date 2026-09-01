@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The review screen asked a cash invoice for a bank account. Cash has nowhere to pay, so the warning fired on every such invoice — and a finding that always fires is one that gets ignored, which this screen cannot afford given nothing downstream checks invoice content at all. The check now only applies to payment methods that move money to an account.
+
 ## [0.5.0] - 2026-09-01
 
 ### Added

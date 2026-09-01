@@ -40,6 +40,10 @@ export interface CheckContext {
 
 const NIP_WEIGHTS = [6, 5, 7, 2, 3, 4, 5, 6, 7]
 
+/** FA(3) payment codes that imply money moving to an account. 1 is cash, 3 a
+ *  voucher — neither has anywhere to pay, so a missing account is correct. */
+const PAYMENT_METHODS_NEEDING_ACCOUNT = new Set(['2', '4', '5', '6', '7'])
+
 /** Whether a NIP passes its checksum, not merely its shape. */
 export function validNip(nip: string): boolean {
   if (!/^\d{10}$/.test(nip)) return false
@@ -176,7 +180,13 @@ export function checkDraft(
     })
   }
 
-  if (parsed.due_date && !parsed.bank_account) {
+  // Only for payment methods that need somewhere to pay. Cash correctly has no
+  // account, and warning about it on every such invoice would teach the reader
+  // to skip these findings — which is the one thing this screen cannot afford,
+  // since nothing downstream checks content at all.
+  const paymentMethod = firstMatch(xml, 'FormaPlatnosci')
+  const needsAccount = paymentMethod === undefined || PAYMENT_METHODS_NEEDING_ACCOUNT.has(paymentMethod)
+  if (parsed.due_date && !parsed.bank_account && needsAccount) {
     findings.push({
       severity: 'warning',
       code: 'no-bank-account',
