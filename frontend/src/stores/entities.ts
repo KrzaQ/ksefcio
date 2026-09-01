@@ -85,18 +85,28 @@ export const useEntitiesStore = defineStore('entities', () => {
     return getActive()?.nipSettings?.[nip]?.lastSyncedAt
   }
 
-  function setNipLastSyncedAt(nip: string, when: string) {
+  /**
+   * Move the watermark forward, never back.
+   *
+   * Syncing an explicit past range would otherwise rewind it: sync January and
+   * the next ordinary sync starts from January, re-sweeping months already seen
+   * and spending the 20-an-hour budget to learn nothing.
+   */
+  function advanceNipLastSyncedAt(nip: string, when: string) {
     const entity = getActive()
     if (!entity) return
     if (!entity.nipSettings) entity.nipSettings = {}
     if (!entity.nipSettings[nip]) entity.nipSettings[nip] = {}
-    entity.nipSettings[nip].lastSyncedAt = when
+    const current = entity.nipSettings[nip].lastSyncedAt
+    if (!current || when > current) {
+      entity.nipSettings[nip].lastSyncedAt = when
+    }
   }
 
   return {
     entities, activeIdentity, transferTitleTemplate,
     addEntity, removeEntity, getActive,
     getNipBankAccount, setNipBankAccount,
-    getNipLastSyncedAt, setNipLastSyncedAt,
+    getNipLastSyncedAt, advanceNipLastSyncedAt,
   }
 })

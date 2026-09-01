@@ -7,6 +7,11 @@ import { useDraftsStore } from '../stores/drafts'
 import { authenticateKsef } from '../ksef'
 import { generateTransferFiles, downloadFile, cleanAccount } from '../transferGenerator'
 import DraftsPanel from '../components/DraftsPanel.vue'
+import {
+  periodRange, rollingRange, estimateRequests, toDateInput,
+  type Granularity, type SyncRange,
+} from '../syncRange'
+import { DEFAULT_SUBJECT_TYPES } from '../ksef'
 
 const store = useInvoicesStore()
 const auth = useAuthStore()
@@ -275,10 +280,66 @@ async function startSync() {
   await doSync(nip)
 }
 
-// Empty = the store's default window (last 12 months).
+// Empty = resume from the last sync (the store's default).
 const syncFrom = ref('')
 const syncTo = ref('')
 const showSyncRange = ref(false)
+
+// Range picker. A granularity plus an offset expresses every calendar-aligned
+// range without a list of presets; rolling windows need their own control
+// because they do not start on a boundary.
+const granularity = ref<Granularity>('month')
+const periodOffset = ref(0)
+
+const GRANULARITIES: { value: Granularity; label: string }[] = [
+  { value: 'month', label: 'Miesiąc' },
+  { value: 'quarter', label: 'Kwartał' },
+  { value: 'year', label: 'Rok' },
+]
+
+const currentPeriod = computed<SyncRange>(
+  () => periodRange(granularity.value, periodOffset.value, new Date()))
+
+/** The range that would actually be synced, or null to resume from last sync. */
+const chosenRange = computed<SyncRange | null>(() => {
+  if (!syncFrom.value && !syncTo.value) return null
+  const from = syncFrom.value ? new Date(`${syncFrom.value}T00:00:00`) : new Date(0)
+  const to = syncTo.value ? new Date(`${syncTo.value}T23:59:59`) : new Date()
+  return { from, to, label: '' }
+})
+
+/** KSeF allows 20 metadata requests an hour; a year of both directions is 8. */
+const estimatedRequests = computed(() => {
+  const range = chosenRange.value
+  if (!range) return null
+  return estimateRequests(range, DEFAULT_SUBJECT_TYPES.length)
+})
+
+function applyRange(range: SyncRange) {
+  syncFrom.value = toDateInput(range.from)
+  syncTo.value = toDateInput(range.to)
+}
+
+function stepPeriod(direction: number) {
+  periodOffset.value += direction
+  applyRange(currentPeriod.value)
+}
+
+function selectGranularity(value: Granularity) {
+  granularity.value = value
+  periodOffset.value = 0
+  applyRange(currentPeriod.value)
+}
+
+function applyRolling(months: number) {
+  applyRange(rollingRange(months, new Date()))
+}
+
+function clearRange() {
+  syncFrom.value = ''
+  syncTo.value = ''
+  periodOffset.value = 0
+}
 
 async function doSync(nip: string) {
   syncing.value = true
@@ -353,24 +414,60 @@ async function doSync(nip: string) {
       </div>
     </div>
 
-    <div v-if="showSyncRange" class="flex items-center gap-3 mb-4 text-sm text-gray-400 border border-gray-800 rounded px-3 py-2">
-      <label class="flex items-center gap-1.5">
-        Od
-        <input type="date" v-model="syncFrom"
-          class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-200 focus:border-amber-500 focus:outline-none" />
-      </label>
-      <label class="flex items-center gap-1.5">
-        Do
-        <input type="date" v-model="syncTo"
-          class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-200 focus:border-amber-500 focus:outline-none" />
-      </label>
-      <button @click="syncFrom = ''; syncTo = ''"
-        class="text-gray-500 hover:text-gray-300 underline">
-        wyczyść
-      </button>
-      <span class="text-xs text-gray-600">
-        Puste = ostatnie 12 miesięcy. Pobiera faktury wystawione i otrzymane.
-      </span>
+    <div v-if="showSyncRange" class="mb-4 text-sm text-gray-400 border border-gray-800 rounded px-3 py-3 space-y-3">
+      <!-- Calendar periods: granularity, then step through them. -->
+      <div class="flex items-center gap-3 flex-wrap">
+        <div class="flex rounded overflow-hidden border border-gray-700">
+          <button v-for="g in GRANULARITIES" :key="g.value" @click="selectGranularity(g.value)"
+            :class="['px-3 py-1 text-xs', granularity === g.value
+              ? 'bg-amber-950/60 text-amber-400' : 'text-gray-400 hover:bg-gray-800']">
+            {{ g.label }}
+          </button>
+        </div>
+        <div class="flex items-center gap-1">
+          <button @click="stepPeriod(-1)" title="Poprzedni okres"
+            class="border border-gray-700 text-gray-300 px-2 py-1 rounded hover:bg-gray-800">◀</button>
+          <button @click="applyRange(currentPeriod)"
+            class="min-w-36 text-center border border-gray-700 text-gray-200 px-3 py-1 rounded hover:bg-gray-800">
+            {{ currentPeriod.label }}
+          </button>
+          <button @click="stepPeriod(1)" title="Następny okres"
+            class="border border-gray-700 text-gray-300 px-2 py-1 rounded hover:bg-gray-800">▶</button>
+        </div>
+        <!-- Rolling windows are not calendar-aligned, so stepping cannot express them. -->
+        <button @click="applyRolling(3)"
+          class="text-xs border border-gray-700 text-gray-400 px-2 py-1 rounded hover:bg-gray-800 hover:text-gray-200">
+          ostatnie 3 mies.
+        </button>
+        <button @click="applyRolling(12)"
+          class="text-xs border border-gray-700 text-gray-400 px-2 py-1 rounded hover:bg-gray-800 hover:text-gray-200">
+          ostatnie 12 mies.
+        </button>
+      </div>
+
+      <div class="flex items-center gap-3 flex-wrap">
+        <label class="flex items-center gap-1.5">
+          Od
+          <input type="date" v-model="syncFrom"
+            class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-200 focus:border-amber-500 focus:outline-none" />
+        </label>
+        <label class="flex items-center gap-1.5">
+          Do
+          <input type="date" v-model="syncTo"
+            class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-gray-200 focus:border-amber-500 focus:outline-none" />
+        </label>
+        <button v-if="syncFrom || syncTo" @click="clearRange"
+          class="text-gray-500 hover:text-gray-300 underline text-xs">wyczyść</button>
+
+        <!-- The 20-an-hour limit is otherwise something you learn by hitting it. -->
+        <span v-if="estimatedRequests !== null" class="text-xs"
+          :class="estimatedRequests > 8 ? 'text-amber-400' : 'text-gray-500'">
+          ≈ {{ estimatedRequests }} zapytań do KSeF (limit 20/godz.)
+        </span>
+        <span v-else class="text-xs text-gray-600">
+          Puste = od ostatniej synchronizacji. Pobiera faktury wystawione i otrzymane.
+        </span>
+      </div>
     </div>
 
     <div v-if="store.syncProgress" class="bg-amber-950/40 text-amber-400 text-sm px-3 py-2 rounded mb-4">

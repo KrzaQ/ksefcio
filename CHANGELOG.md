@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Sync range picker: choose a granularity (miesiąc / kwartał / rok) and step through periods with ◀ ▶, so "poprzedni kwartał" or "zeszły rok" is a click rather than two dates typed by hand. Rolling shortcuts (ostatnie 3 / 12 miesięcy) sit alongside, since a window ending today is not calendar-aligned and stepping cannot express it. The explicit od/do inputs remain for anything irregular.
+- The picker shows how many KSeF requests a range would cost, and warns past eight. The metadata budget is 20 an hour and a year of both directions spends eight of them, which was previously something you discovered by being locked out for the rest of the hour.
+
+### Fixed
+- Syncing an explicit past range moved the resume watermark backwards, so the next ordinary sync re-swept every month since — spending the request budget to learn nothing. The watermark now only ever advances.
+
 ## [0.5.2] - 2026-09-01
 
 ### Fixed

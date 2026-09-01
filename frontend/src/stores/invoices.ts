@@ -403,8 +403,9 @@ export const useInvoicesStore = defineStore('invoices', () => {
       accessToken, dateFrom, dateTo, opts.subjectTypes ?? DEFAULT_SUBJECT_TYPES,
     )
     // Only after the query succeeds: a failed sweep must not advance the
-    // watermark past months we never actually looked at.
-    entities.setNipLastSyncedAt(auth.activeNip!, dateTo.toISOString())
+    // watermark past months we never actually looked at. And only forwards —
+    // syncing an explicit past range must not rewind it.
+    entities.advanceNipLastSyncedAt(auth.activeNip!, dateTo.toISOString())
 
     const newHeaders = headers.filter(h => !existingRefs.has(h.ksefNumber))
     if (newHeaders.length === 0) {
