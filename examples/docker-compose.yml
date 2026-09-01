@@ -5,8 +5,8 @@ services:
     # released and tested. Bump this when you intend to upgrade.
     #
     # Note the tag has no `v`: the workflow's `type=semver,pattern={{version}}`
-    # strips it, so the git tag v0.4.2 publishes the image tag 0.4.2.
-    image: ghcr.io/krzaq/ksefcio:0.4.2
+    # strips it, so the git tag v0.5.0 publishes the image tag 0.5.0.
+    image: ghcr.io/krzaq/ksefcio:0.5.0
     ports:
       - "127.0.0.1:8901:8000"
     volumes:
