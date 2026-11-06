@@ -183,3 +183,20 @@ export async function authenticateKsef(nip: string): Promise<{ accessToken: stri
   const tokens = await finalizeRes.json()
   return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token }
 }
+
+/**
+ * Open a fresh KSeF session for this NIP and remember its token.
+ *
+ * A sync always calls this, so that it does not run on a token that may have
+ * expired since the last sync.
+ */
+export async function openKsefSession(nip: string): Promise<string> {
+  const { accessToken } = await authenticateKsef(nip)
+  useAuthStore().ksefTokens[nip] = accessToken
+  return accessToken
+}
+
+/** The KSeF token for this NIP. Opens a session only when there is none. */
+export async function ksefTokenFor(nip: string): Promise<string> {
+  return useAuthStore().ksefTokens[nip] ?? openKsefSession(nip)
+}

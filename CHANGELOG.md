@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A switch of NIP during a sync stored the rest of the synced invoices under the other NIP. The sync read the active NIP again for every invoice it stored, but it kept downloading with the first NIP's KSeF session. A sync now keeps the NIP it started for. A re-download and a draft send do the same.
+- The app kept one KSeF session for all NIPs. After a sync of one NIP, a re-download or a draft send for another NIP ran on the first NIP's session. Each NIP now has its own session.
+- After a switch of NIP, a slow invoice or draft list for the previous NIP could arrive last and replace the new NIP's list. The app now ignores a list response that is not from its latest request.
+- A sync did not check whether the backend stored each invoice. A failed store now stops the sync with an error.
+
 ## [0.6.2] - 2026-09-02
 
 ### Fixed

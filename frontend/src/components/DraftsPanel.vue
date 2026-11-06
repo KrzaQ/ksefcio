@@ -3,7 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useDraftsStore, type DecryptedDraft } from '../stores/drafts'
 import { useAuthStore } from '../stores/auth'
 import { useInvoicesStore } from '../stores/invoices'
-import { authenticateKsef } from '../ksef'
+import { ksefTokenFor } from '../ksef'
 import { sendInvoiceToKsef, KsefSendError, type SendResult } from '../ksefSend'
 import { checkDraft, blockingFindings, type Finding } from '../draftChecks'
 
@@ -111,7 +111,10 @@ async function reject(draft: DecryptedDraft) {
  * check catches it before it could be sent twice.
  */
 async function accept(draft: DecryptedDraft) {
-  if (!auth.activeNip) {
+  // Fixed here: the send and the download that follows take a while, and the
+  // user can switch NIP meanwhile.
+  const nip = auth.activeNip
+  if (!nip) {
     actionError.value = 'Brak aktywnego NIP'
     return
   }
@@ -120,18 +123,15 @@ async function accept(draft: DecryptedDraft) {
   sent.value = null
   sentButNotDownloaded.value = false
   try {
-    if (!auth.ksefAccessToken) {
-      sendProgress.value = 'Uwierzytelnianie w KSeF...'
-      const tokens = await authenticateKsef(auth.activeNip)
-      auth.ksefAccessToken = tokens.accessToken
-    }
+    if (!auth.ksefTokens[nip]) sendProgress.value = 'Uwierzytelnianie w KSeF...'
+    const accessToken = await ksefTokenFor(nip)
 
     const result = await sendInvoiceToKsef(
-      auth.ksefAccessToken!, draft.xml, msg => { sendProgress.value = msg },
+      accessToken, draft.xml, msg => { sendProgress.value = msg },
     )
 
     sendProgress.value = 'Usuwanie szkicu...'
-    await store.deleteDraft(draft.draft_id)
+    await store.deleteDraft(draft.draft_id, nip)
 
     sent.value = result
     expanded.value = null
@@ -144,7 +144,7 @@ async function accept(draft: DecryptedDraft) {
     // and, unlike a sync, none of the 20/hour metadata query budget.
     sendProgress.value = 'Pobieranie wystawionej faktury...'
     try {
-      await invoices.redownloadInvoices([result.ksefNumber])
+      await invoices.redownloadInvoices([result.ksefNumber], nip)
     } catch {
       // Non-fatal — the invoice is issued either way — but not silent. Anything
       // reconciling against the local store would otherwise see no invoice and

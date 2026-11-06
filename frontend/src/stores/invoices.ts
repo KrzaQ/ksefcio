@@ -5,7 +5,7 @@ import { useAuthStore } from './auth'
 import { useEntitiesStore } from './entities'
 import { decryptBlob, encryptBlob, arrayBufferToBase64, base64ToArrayBuffer } from '../crypto'
 import {
-  authenticateKsef,
+  ksefTokenFor,
   queryKsefInvoices,
   downloadKsefInvoice,
   DEFAULT_SUBJECT_TYPES,
@@ -152,18 +152,18 @@ export const useInvoicesStore = defineStore('invoices', () => {
   /** Which direction the list shows: payables (received) or receivables (issued). */
   const direction = ref<InvoiceRole>('buyer')
 
-  async function decryptAll() {
-    const auth = useAuthStore()
-    if (!auth.aesKey) {
-      decryptError.value = 'Brak klucza szyfrującego — zaloguj się ponownie'
-      decryptedInvoices.value = []
-      return
-    }
-
+  /**
+   * Decrypt one NIP's raw rows. It takes the NIP and the key as arguments and
+   * does not read them from the auth store, because the user can switch NIP
+   * while this runs.
+   */
+  async function decryptRows(
+    rows: Invoice[], nip: string, aesKey: CryptoKey,
+  ): Promise<{ ok: DecryptedInvoice[]; failed: number }> {
     const results = await Promise.allSettled(
-      invoices.value.map(async (inv): Promise<DecryptedInvoice> => {
+      rows.map(async (inv): Promise<DecryptedInvoice> => {
         const encrypted = base64ToArrayBuffer(inv.encrypted_blob)
-        const plaintext = await decryptBlob(auth.aesKey!, encrypted)
+        const plaintext = await decryptBlob(aesKey, encrypted)
         const stored: InvoiceData = JSON.parse(new TextDecoder().decode(plaintext))
         if (stored.xml && (
           !stored.bank_account
@@ -184,10 +184,13 @@ export const useInvoicesStore = defineStore('invoices', () => {
         const { xml: _xml, ...data } = stored
         return {
           ...data,
+          // The row's key, not the copy in the blob: every update and delete
+          // addresses the row by this key.
+          ksef_ref: inv.ksef_ref,
           id: inv.id,
           ignored: inv.ignored,
           paid: inv.paid,
-          role: deriveRole(stored, auth.activeNip ?? ''),
+          role: deriveRole(stored, nip),
           created_at: inv.created_at,
           updated_at: inv.updated_at,
         }
@@ -200,11 +203,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
       if (r.status === 'fulfilled') ok.push(r.value)
       else failed++
     }
-
-    decryptedInvoices.value = ok
-    decryptError.value = failed > 0
-      ? `Nie udało się odszyfrować ${failed} faktur(y)`
-      : null
+    return { ok, failed }
   }
 
   const effectiveInvoices = computed<EffectiveInvoice[]>(() => {
@@ -325,25 +324,45 @@ export const useInvoicesStore = defineStore('invoices', () => {
     return [...expanded]
   }
 
+  async function listRaw(nip: string, includeIgnored: boolean): Promise<Invoice[]> {
+    const base = `/api/invoices/${nip}`
+    const res = await apiFetch(includeIgnored ? `${base}?include_ignored=true` : base)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.json()
+  }
+
+  /** Bumped by every fetch. Only the latest fetch may write the list. */
+  let fetchSeq = 0
+
   async function fetchInvoices() {
     const auth = useAuthStore()
-    if (!auth.activeNip) {
+    const seq = ++fetchSeq
+    const nip = auth.activeNip
+    if (!nip) {
       invoices.value = []
+      decryptedInvoices.value = []
+      return
+    }
+    const aesKey = auth.aesKey
+    if (!aesKey) {
+      decryptError.value = 'Brak klucza szyfrującego — zaloguj się ponownie'
       decryptedInvoices.value = []
       return
     }
     loading.value = true
     try {
-      const params = new URLSearchParams()
-      if (showIgnored.value) params.set('include_ignored', 'true')
-      const qs = params.toString()
-      const base = `/api/invoices/${auth.activeNip}`
-      const res = await apiFetch(qs ? `${base}?${qs}` : base)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      invoices.value = await res.json()
-      await decryptAll()
+      const rows = await listRaw(nip, showIgnored.value)
+      const { ok, failed } = await decryptRows(rows, nip, aesKey)
+      // A switch of NIP during the fetch starts a newer fetch. If this older one
+      // finished last, it would show one company's invoices under the other.
+      if (seq !== fetchSeq) return
+      invoices.value = rows
+      decryptedInvoices.value = ok
+      decryptError.value = failed > 0
+        ? `Nie udało się odszyfrować ${failed} faktur(y)`
+        : null
     } finally {
-      loading.value = false
+      if (seq === fetchSeq) loading.value = false
     }
   }
 
@@ -393,29 +412,35 @@ export const useInvoicesStore = defineStore('invoices', () => {
 
   const syncProgress = ref('')
 
-  async function syncFromKsef(accessToken: string, opts: SyncOptions = {}): Promise<number> {
+  /**
+   * Download new invoices for `nip` and store them under `nip`.
+   *
+   * The NIP, its token and the AES key are fixed when the sync starts. The sync
+   * takes minutes (KSeF allows 16 downloads a minute), and the user can switch
+   * NIP meanwhile. The sync must not follow that switch.
+   */
+  async function syncFromKsef(nip: string, accessToken: string, opts: SyncOptions = {}): Promise<number> {
     const auth = useAuthStore()
-    if (!auth.activeNip || !auth.aesKey) throw new Error('No active NIP or AES key')
+    const aesKey = auth.aesKey
+    if (!aesKey) throw new Error('No AES key')
 
     // Fetch raw invoice list (without decrypting) to know which refs we already have.
     // Always include ignored — otherwise ignored invoices look "new" to KSeF and get redownloaded.
-    const existingRes = await apiFetch(`/api/invoices/${auth.activeNip}?include_ignored=true`)
-    const existingList: Invoice[] = existingRes.ok ? await existingRes.json() : []
-    const existingRefs = new Set(existingList.map(i => i.ksef_ref))
+    const existingRefs = new Set((await listRaw(nip, true)).map(i => i.ksef_ref))
 
     const entities = useEntitiesStore()
     const { dateFrom, dateTo } = resolveSyncWindow(
-      opts, entities.getNipLastSyncedAt(auth.activeNip), new Date(),
+      opts, entities.getNipLastSyncedAt(nip), new Date(),
     )
 
-    syncProgress.value = 'Pobieranie listy faktur z KSeF...'
+    syncProgress.value = `Pobieranie listy faktur z KSeF (NIP ${nip})...`
     const headers = await queryKsefInvoices(
       accessToken, dateFrom, dateTo, opts.subjectTypes ?? DEFAULT_SUBJECT_TYPES,
     )
     // Only after the query succeeds: a failed sweep must not advance the
     // watermark past months we never actually looked at. And only forwards —
     // syncing an explicit past range must not rewind it.
-    entities.advanceNipLastSyncedAt(auth.activeNip!, dateTo.toISOString())
+    entities.advanceNipLastSyncedAt(nip, dateTo.toISOString())
 
     const newHeaders = headers.filter(h => !existingRefs.has(h.ksefNumber))
     if (newHeaders.length === 0) {
@@ -424,78 +449,70 @@ export const useInvoicesStore = defineStore('invoices', () => {
     }
 
     let synced = 0
-    for (const header of newHeaders) {
-      // KSeF rate limit: 16 requests/minute for invoice downloads
-      if (synced > 0) await new Promise(r => setTimeout(r, 5000))
-      synced++
-      syncProgress.value = `Pobieranie faktury ${synced}/${newHeaders.length}...`
+    try {
+      for (const header of newHeaders) {
+        // KSeF rate limit: 16 requests/minute for invoice downloads
+        if (synced > 0) await new Promise(r => setTimeout(r, 5000))
+        synced++
+        syncProgress.value = `Pobieranie faktury ${synced}/${newHeaders.length} (NIP ${nip})...`
 
-      const xml = await downloadKsefInvoice(header.ksefNumber, accessToken)
-      const data = parseInvoiceXml(xml, header.ksefNumber)
-      data.xml = xml
+        const xml = await downloadKsefInvoice(header.ksefNumber, accessToken)
+        const data = parseInvoiceXml(xml, header.ksefNumber)
+        data.xml = xml
 
-      // Fill in amounts from metadata if XML parsing missed them
-      if (data.gross_amount === '0.00' && header.grossAmount) {
-        data.gross_amount = header.grossAmount.toFixed(2)
-        data.net_amount = header.netAmount.toFixed(2)
-        data.vat_amount = header.vatAmount.toFixed(2)
+        // Fill in amounts from metadata if XML parsing missed them
+        if (data.gross_amount === '0.00' && header.grossAmount) {
+          data.gross_amount = header.grossAmount.toFixed(2)
+          data.net_amount = header.netAmount.toFixed(2)
+          data.vat_amount = header.vatAmount.toFixed(2)
+        }
+        if (!data.seller_name && header.seller?.name) data.seller_name = header.seller.name
+        if (!data.seller_nip && header.seller?.nip) data.seller_nip = header.seller.nip
+        if (!data.currency) data.currency = header.currency
+
+        await storeInvoice(nip, header.ksefNumber, data, aesKey)
       }
-      if (!data.seller_name && header.seller?.name) data.seller_name = header.seller.name
-      if (!data.seller_nip && header.seller?.nip) data.seller_nip = header.seller.nip
-      if (!data.currency) data.currency = header.currency
-
-      const plaintext = new TextEncoder().encode(JSON.stringify(data))
-      const encrypted = await encryptBlob(auth.aesKey!, plaintext.buffer as ArrayBuffer)
-      const blob = arrayBufferToBase64(encrypted)
-
-      await apiFetch(
-        `/api/invoices/${auth.activeNip}/${encodeURIComponent(header.ksefNumber)}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ encrypted_blob: blob }),
-        },
-      )
+    } finally {
+      syncProgress.value = ''
     }
 
-    syncProgress.value = ''
     await fetchInvoices()
     return newHeaders.length
+  }
+
+  async function storeInvoice(nip: string, ksefRef: string, data: InvoiceData, aesKey: CryptoKey) {
+    const plaintext = new TextEncoder().encode(JSON.stringify(data))
+    const encrypted = await encryptBlob(aesKey, plaintext.buffer as ArrayBuffer)
+    const res = await apiFetch(
+      `/api/invoices/${nip}/${encodeURIComponent(ksefRef)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ encrypted_blob: arrayBufferToBase64(encrypted) }),
+      },
+    )
+    if (!res.ok) throw new Error(`HTTP ${res.status} dla ${ksefRef}`)
   }
 
   async function redownloadInvoice(ksefRef: string): Promise<void> {
     await redownloadInvoices([ksefRef])
   }
 
-  async function redownloadInvoices(ksefRefs: string[]): Promise<void> {
+  /** Re-download invoices into `nip`, which defaults to the NIP active at the call. */
+  async function redownloadInvoices(ksefRefs: string[], nip?: string): Promise<void> {
     const auth = useAuthStore()
-    if (!auth.activeNip || !auth.aesKey) {
+    const target = nip ?? auth.activeNip
+    const aesKey = auth.aesKey
+    if (!target || !aesKey) {
       throw new Error('Brak aktywnego NIP lub klucza szyfrującego')
     }
 
-    if (!auth.ksefAccessToken) {
-      const tokens = await authenticateKsef(auth.activeNip)
-      auth.ksefAccessToken = tokens.accessToken
-    }
-
+    const accessToken = await ksefTokenFor(target)
     for (const ksefRef of ksefRefs) {
-      const xml = await downloadKsefInvoice(ksefRef, auth.ksefAccessToken!)
+      const xml = await downloadKsefInvoice(ksefRef, accessToken)
       const data = parseInvoiceXml(xml, ksefRef)
       data.xml = xml
-
-      const plaintext = new TextEncoder().encode(JSON.stringify(data))
-      const encrypted = await encryptBlob(auth.aesKey, plaintext.buffer as ArrayBuffer)
-      const blob = arrayBufferToBase64(encrypted)
-
-      const res = await apiFetch(
-        `/api/invoices/${auth.activeNip}/${encodeURIComponent(ksefRef)}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ encrypted_blob: blob }),
-        },
-      )
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      await storeInvoice(target, ksefRef, data, aesKey)
     }
 
     await fetchInvoices()

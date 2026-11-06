@@ -38,22 +38,28 @@ export const useDraftsStore = defineStore('drafts', () => {
 
   const count = computed(() => drafts.value.length)
 
+  /** Bumped by every fetch. Only the latest fetch may write the list. */
+  let fetchSeq = 0
+
   async function fetchDrafts() {
     const auth = useAuthStore()
-    if (!auth.activeNip || !auth.aesKey) {
+    const seq = ++fetchSeq
+    const nip = auth.activeNip
+    const aesKey = auth.aesKey
+    if (!nip || !aesKey) {
       drafts.value = []
       return
     }
     loading.value = true
     error.value = null
     try {
-      const res = await apiFetch(`/api/drafts/${auth.activeNip}`)
+      const res = await apiFetch(`/api/drafts/${nip}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const rows: Draft[] = await res.json()
 
       const results = await Promise.allSettled(
         rows.map(async (row): Promise<DecryptedDraft> => {
-          const plaintext = await decryptBlob(auth.aesKey!, base64ToArrayBuffer(row.encrypted_blob))
+          const plaintext = await decryptBlob(aesKey, base64ToArrayBuffer(row.encrypted_blob))
           const payload: DraftPayload = JSON.parse(new TextDecoder().decode(plaintext))
 
           // A draft that cannot be parsed must still be listed — otherwise a
@@ -84,21 +90,26 @@ export const useDraftsStore = defineStore('drafts', () => {
         if (r.status === 'fulfilled') ok.push(r.value)
         else failed++
       }
+      // A newer fetch exists after a switch of NIP. Showing this older result
+      // would offer one company's drafts for sending under the other.
+      if (seq !== fetchSeq) return
       drafts.value = ok
       if (failed > 0) error.value = `Nie udało się odszyfrować ${failed} szkic(ów)`
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Nieznany błąd'
+      if (seq === fetchSeq) error.value = e instanceof Error ? e.message : 'Nieznany błąd'
       throw e
     } finally {
-      loading.value = false
+      if (seq === fetchSeq) loading.value = false
     }
   }
 
-  async function deleteDraft(draftId: string) {
+  /** Delete a draft of `nip`, which defaults to the NIP active at the call. */
+  async function deleteDraft(draftId: string, nip?: string) {
     const auth = useAuthStore()
-    if (!auth.activeNip) throw new Error('Brak aktywnego NIP')
+    const target = nip ?? auth.activeNip
+    if (!target) throw new Error('Brak aktywnego NIP')
     const res = await apiFetch(
-      `/api/drafts/${auth.activeNip}/${encodeURIComponent(draftId)}`,
+      `/api/drafts/${target}/${encodeURIComponent(draftId)}`,
       { method: 'DELETE' },
     )
     if (!res.ok) throw new Error(`HTTP ${res.status}`)

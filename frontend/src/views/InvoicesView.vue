@@ -4,7 +4,7 @@ import { useInvoicesStore, type DecryptedInvoice, type EffectiveInvoice } from '
 import { useAuthStore } from '../stores/auth'
 import { useEntitiesStore } from '../stores/entities'
 import { useDraftsStore } from '../stores/drafts'
-import { authenticateKsef } from '../ksef'
+import { openKsefSession } from '../ksef'
 import { generateTransferFiles, downloadFile, cleanAccount } from '../transferGenerator'
 import DraftsPanel from '../components/DraftsPanel.vue'
 import {
@@ -345,8 +345,7 @@ async function doSync(nip: string) {
   syncing.value = true
   syncError.value = ''
   try {
-    const tokens = await authenticateKsef(nip)
-    auth.ksefAccessToken = tokens.accessToken
+    const accessToken = await openKsefSession(nip)
     auth.activeNip = nip
     if (!auth.knownNips.includes(nip)) {
       auth.knownNips.push(nip)
@@ -364,7 +363,7 @@ async function doSync(nip: string) {
     if (dateFrom && dateTo && dateFrom > dateTo) {
       throw new Error('Data "od" jest późniejsza niż data "do"')
     }
-    await store.syncFromKsef(tokens.accessToken, { dateFrom, dateTo })
+    await store.syncFromKsef(nip, accessToken, { dateFrom, dateTo })
   } catch (e) {
     syncError.value = e instanceof Error ? e.message : 'Nieznany błąd'
   } finally {
