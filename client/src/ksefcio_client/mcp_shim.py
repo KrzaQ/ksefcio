@@ -1,8 +1,10 @@
 """ksefcio MCP shim (stdio transport).
 
 Spawned by Claude per session. Connects to the local ksefcio-agent for crypto,
-talks to the ksefcio backend over HTTP, exposes read-only MCP tools. Holds no
-secrets itself — everything sensitive stays in the agent.
+talks to the ksefcio backend over HTTP, and exposes MCP tools. The tools read
+invoices, set their paid and ignored flags, and create and delete drafts. None
+of them can send anything to KSeF. The shim holds no secrets itself. Everything
+sensitive stays in the agent.
 """
 import argparse
 import asyncio
@@ -122,6 +124,55 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
                 two are not summable, so there is no combined option.
         """
         return await tools.unpaid_summary(state, nip, role)
+
+    @mcp.tool()
+    async def mark_paid(
+        nip: str, ksef_refs: list[str], paid: bool = True, confirmed: bool = False
+    ) -> dict[str, Any]:
+        """Mark invoices as paid, or as unpaid with paid=false. This is the web
+        UI's bulk "mark paid". It changes only the flag in ksefcio: it sends
+        nothing to KSeF and moves no money.
+
+        For a receivable (role "seller"), paid means the buyer has paid us.
+
+        Without confirmed=true nothing is written. The result then lists each
+        invoice with its number, parties, gross amount, and current and new
+        value. Show that to the user, and call again with confirmed=true only
+        after they agree.
+
+        An invoice with corrections takes its corrections along, as in the web
+        UI; those rows show the parent's ref in correction_of. A correction's
+        own ref changes only that correction. If any ref is not found, the call
+        fails and writes nothing.
+
+        Args:
+            nip: 10-digit Polish tax ID. Must be one of list_entities().nips.
+            ksef_refs: KSeF reference numbers, as list_invoices returns them.
+            paid: the new value (default true).
+            confirmed: false (default) previews; true writes.
+        """
+        return await tools.set_flag(state, nip, ksef_refs, "paid", paid, confirmed)
+
+    @mcp.tool()
+    async def mark_ignored(
+        nip: str, ksef_refs: list[str], ignored: bool = True, confirmed: bool = False
+    ) -> dict[str, Any]:
+        """Mark invoices as ignored, or clear the mark with ignored=false. This
+        is the web UI's bulk "ignore". An ignored invoice drops out of
+        list_invoices (unless include_ignored=true), unpaid_summary and the
+        payment basket. Use it for an invoice that needs no payment, such as
+        one that a correction brought to zero.
+
+        Preview, confirmation, corrections and unknown refs work as in
+        mark_paid.
+
+        Args:
+            nip: 10-digit Polish tax ID. Must be one of list_entities().nips.
+            ksef_refs: KSeF reference numbers, as list_invoices returns them.
+            ignored: the new value (default true).
+            confirmed: false (default) previews; true writes.
+        """
+        return await tools.set_flag(state, nip, ksef_refs, "ignored", ignored, confirmed)
 
     @mcp.tool()
     async def create_draft(nip: str, xml: str, note: str | None = None) -> dict[str, Any]:

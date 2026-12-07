@@ -140,6 +140,111 @@ async def get_invoice(state: ShimState, nip: str, ksef_ref: str) -> dict[str, An
     raise ValueError(f"invoice {ksef_ref!r} not found for NIP {nip}")
 
 
+# --- Flags ---
+
+
+_FLAGS = ("paid", "ignored")
+
+
+async def set_flag(
+    state: ShimState,
+    nip: str,
+    ksef_refs: list[str],
+    flag: str,
+    value: bool,
+    confirmed: bool = False,
+) -> dict[str, Any]:
+    """Set `paid` or `ignored` on invoices, as the web UI's bulk action does.
+
+    A ref of an invoice that has corrections also sets the flag on its
+    corrections, because the web UI does the same. A ref of a correction sets
+    only that correction.
+
+    Without `confirmed` nothing is written: the result lists each invoice with
+    its current and new value. Every ref must exist before anything is written,
+    so a typo in one ref cannot leave the batch half applied.
+    """
+    _validate_nip(state, nip)
+    if flag not in _FLAGS:
+        raise ValueError(f"flag must be one of {_FLAGS}; got {flag!r}")
+    refs = list(dict.fromkeys(r.strip() for r in ksef_refs if r and r.strip()))
+    if not refs:
+        raise ValueError("ksef_refs is empty")
+
+    effective = await _fetch_effective(state, nip)
+    by_parent = {eff.parent.ksef_ref: eff for eff in effective}
+    by_correction = {k.ksef_ref: (eff, k) for eff in effective for k in eff.corrections}
+    unknown = [r for r in refs if r not in by_parent and r not in by_correction]
+    if unknown:
+        raise ValueError(f"not found for NIP {nip}, nothing written: {unknown}")
+
+    targets: list[tuple[DecryptedInvoice, str, str | None]] = []  # invoice, gross, via
+    seen: set[str] = set()
+
+    def add(inv: DecryptedInvoice, gross: str, via: str | None) -> None:
+        if inv.ksef_ref not in seen:
+            seen.add(inv.ksef_ref)
+            targets.append((inv, gross, via))
+
+    for ref in refs:
+        if ref in by_parent:
+            eff = by_parent[ref]
+            add(eff.parent, eff.gross_amount, None)
+            for k in eff.corrections:
+                add(k, str(k.data.get("gross_amount", "0.00")), ref)
+        else:
+            _, k = by_correction[ref]
+            add(k, str(k.data.get("gross_amount", "0.00")), None)
+
+    rows = []
+    for inv, gross, via in targets:
+        current = getattr(inv, flag)
+        rows.append({
+            "ksef_ref": inv.ksef_ref,
+            "invoice_number": inv.data.get("invoice_number"),
+            "issue_date": inv.data.get("issue_date"),
+            "role": inv.role,
+            "seller_name": inv.data.get("seller_name"),
+            "buyer_name": inv.data.get("buyer_name"),
+            "gross_amount": gross,
+            "currency": inv.data.get("currency"),
+            "correction_of": via,
+            "current": current,
+            "new": value,
+            "changes": current != value,
+        })
+    to_change = [r for r in rows if r["changes"]]
+
+    if not confirmed:
+        return {
+            "confirmed": False,
+            "flag": flag,
+            "would_change": len(to_change),
+            "already_set": len(rows) - len(to_change),
+            "invoices": rows,
+            "note": "Nothing was written. Show this to the user, then call again with confirmed=true.",
+        }
+
+    done: list[str] = []
+    for r in to_change:
+        try:
+            await state.backend.patch_invoice_flags(nip, r["ksef_ref"], **{flag: value})
+        except Exception as e:
+            raise RuntimeError(
+                f"failed at {r['ksef_ref']} after setting {flag}={value} on {len(done)} "
+                f"invoice(s): {done}. Error: {e}"
+            ) from e
+        done.append(r["ksef_ref"])
+
+    return {
+        "confirmed": True,
+        "flag": flag,
+        "changed": len(done),
+        "already_set": len(rows) - len(done),
+        "invoices": rows,
+    }
+
+
 # --- Drafts ---
 #
 # The agent creates drafts; it cannot send them. Acceptance happens in the

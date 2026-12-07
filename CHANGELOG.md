@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The MCP shim has `mark_paid` and `mark_ignored`. They set the same flags as the web UI's bulk actions, and an invoice takes its corrections along, as in the web UI. Without `confirmed=true` they write nothing and return a preview: each invoice with its current and new value. If any ref is not found, nothing is written. The flags are plain columns on the server, so this needs no AES key and changes no encrypted data.
+
 ### Fixed
 - A switch of NIP during a sync stored the rest of the synced invoices under the other NIP. The sync read the active NIP again for every invoice it stored, but it kept downloading with the first NIP's KSeF session. A sync now keeps the NIP it started for. A re-download and a draft send do the same.
 - The app kept one KSeF session for all NIPs. After a sync of one NIP, a re-download or a draft send for another NIP ran on the first NIP's session. Each NIP now has its own session.

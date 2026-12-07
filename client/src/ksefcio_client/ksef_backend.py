@@ -104,3 +104,11 @@ class KsefcioBackend:
         the shim filters client-side so it can fold corrections regardless of ignore state."""
         suffix = "?include_ignored=true" if include_ignored else ""
         return await self._get_json(f"/api/invoices/{nip}{suffix}")
+
+    async def patch_invoice_flags(
+        self, nip: str, ksef_ref: str, *, paid: bool | None = None, ignored: bool | None = None
+    ) -> dict:
+        """Set the paid and/or ignored flag. The flags are plain columns on the
+        server, outside the encrypted blob, so this needs no AES key."""
+        payload = {k: v for k, v in (("paid", paid), ("ignored", ignored)) if v is not None}
+        return await self._send_json("PATCH", f"/api/invoices/{nip}/{ksef_ref}", payload)
