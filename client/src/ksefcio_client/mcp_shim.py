@@ -237,6 +237,8 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         number_template: str | None = None,
         issue_date: str | None = None,
         sale_date: str | None = None,
+        period_from: str | None = None,
+        period_to: str | None = None,
         due_date: str | None = None,
         bank_account: str | None = None,
         payment_method: str | None = "6",
@@ -263,7 +265,9 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
                 net_amount?}. vat_rate is the FA(3) code as a string — "23"
                 (default), "8", "5", "0 KR", "zw", "oo" and so on, not a number.
                 net_amount defaults to quantity x unit_price_net; pass it only
-                when a discount makes it differ.
+                when a discount makes it differ. When the agreed price is the
+                gross one, pass unit_price_gross (or gross_amount) instead of
+                the net fields.
             seller: same shape as buyer. Required, because the address is not
                 derivable from the NIP alone.
             number: an explicit invoice number. Rejected if already used.
@@ -271,6 +275,8 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
                 e.g. "FV {n}/{yyyy}". Exactly one of the two is required.
             issue_date, sale_date, due_date: ISO dates (YYYY-MM-DD). issue_date
                 defaults to today.
+            period_from, period_to: the period a continuous supply covers, such
+                as monthly rent. Pass both, and then no sale_date.
             bank_account: 26-digit account number for the payment block.
             payment_method: FA(3) code, "6" (przelew) by default.
             buyer_reference: your own customer reference, stored as IDNabywcy.
@@ -289,11 +295,17 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
                 can confirm it was deliberate.
             note: short explanation shown next to the invoice during review.
         """
+        # By keyword: a positional call put values into the wrong fields after
+        # create_invoice gained parameters in the middle.
         return await tools.create_invoice(
-            state, nip, buyer, lines, seller, number, number_template,
-            issue_date, sale_date, due_date, bank_account, payment_method,
-            buyer_reference, currency, total_due, exemption_basis, exemption_kind,
-            note,
+            state, nip, buyer, lines,
+            seller=seller, number=number, number_template=number_template,
+            issue_date=issue_date, sale_date=sale_date,
+            period_from=period_from, period_to=period_to, due_date=due_date,
+            bank_account=bank_account, payment_method=payment_method,
+            buyer_reference=buyer_reference, currency=currency, total_due=total_due,
+            exemption_basis=exemption_basis, exemption_kind=exemption_kind,
+            note=note,
         )
 
     @mcp.tool()
