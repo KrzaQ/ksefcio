@@ -99,6 +99,11 @@ export interface InvoiceData {
   vat_amount: string
   gross_amount: string
   currency: string
+  /** PLN for one unit of `currency`, as the lines state it. Lines that state
+   *  different rates give all of them, separated by " / ". */
+  exchange_rate?: string
+  /** The VAT repeated in PLN on a foreign-currency invoice. Not part of vat_amount. */
+  vat_amount_pln?: string
   payment_amount?: string
   due_date?: string
   bank_account?: string

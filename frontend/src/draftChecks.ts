@@ -170,6 +170,39 @@ export function checkDraft(
     })
   }
 
+  // --- Foreign currency -------------------------------------------------
+  // The schema has the rate and the PLN amount as optional, so KSeF accepts an
+  // invoice without them.
+  const vat = money(parsed.vat_amount)
+  if (parsed.currency && parsed.currency !== 'PLN' && vat) {
+    const vatPln = money(parsed.vat_amount_pln)
+    const rate = money(parsed.exchange_rate)
+    if (vatPln === null) {
+      findings.push({
+        severity: 'error',
+        code: 'no-vat-in-pln',
+        message: `Faktura w ${parsed.currency} bez kwoty VAT w złotych`,
+        detail: 'Wymaga jej art. 106e ust. 11. KSeF tego nie sprawdza.',
+      })
+    }
+    if (!parsed.exchange_rate) {
+      findings.push({
+        severity: 'warning',
+        code: 'no-exchange-rate',
+        message: `Faktura w ${parsed.currency} bez kursu waluty`,
+      })
+    }
+    // Each of the up to four VAT rates is rounded on its own, so the sum can be
+    // off by two grosze without anything being wrong.
+    if (vatPln !== null && rate !== null && Math.abs(vatPln - vat * rate) > 0.021) {
+      findings.push({
+        severity: 'warning',
+        code: 'vat-in-pln-mismatch',
+        message: `VAT w złotych (${vatPln.toFixed(2)}) nie zgadza się z VAT × kurs (${(vat * rate).toFixed(2)})`,
+      })
+    }
+  }
+
   // --- Worth a second look ----------------------------------------------
   if (parsed.buyer_nip && !context.knownBuyerNips.includes(parsed.buyer_nip)) {
     findings.push({

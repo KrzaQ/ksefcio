@@ -115,3 +115,27 @@ describe('party addresses', () => {
     expect(p.buyer_address_line1).toBe('ul. Lipowa 8')
   })
 })
+
+describe('foreign currency', () => {
+  const eurXml = SAMPLE
+    .replace('<KodWaluty>PLN<', '<KodWaluty>EUR<')
+    .replace('</P_14_1>', '</P_14_1><P_14_1W>4115.34</P_14_1W>')
+    .replace('</P_12>', '</P_12><KursWaluty>4.4732</KursWaluty>')
+
+  it('reads the rate and the VAT in PLN', () => {
+    const eur = parseInvoiceXml(eurXml, 'draft-1')
+    expect(eur.currency).toBe('EUR')
+    expect(eur.exchange_rate).toBe('4.4732')
+    expect(eur.vat_amount_pln).toBe('4115.34')
+  })
+
+  it('does not count the VAT in PLN as more VAT', () => {
+    expect(parseInvoiceXml(eurXml, 'draft-1').vat_amount).toBe('920.00')
+  })
+
+  it('leaves both out of a PLN invoice', () => {
+    const pln = parseInvoiceXml(SAMPLE, 'draft-1')
+    expect(pln.exchange_rate).toBeUndefined()
+    expect(pln.vat_amount_pln).toBeUndefined()
+  })
+})

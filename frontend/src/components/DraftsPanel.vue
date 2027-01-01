@@ -271,6 +271,10 @@ async function accept(draft: DecryptedDraft) {
             </div>
             <div><dt class="text-gray-500 inline">Netto:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.net_amount || '—' }}</dd></div>
             <div><dt class="text-gray-500 inline">VAT:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.vat_amount || '—' }}</dd></div>
+            <template v-if="draft.parsed.currency && draft.parsed.currency !== 'PLN'">
+              <div><dt class="text-gray-500 inline">Kurs:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.exchange_rate || '—' }} PLN/{{ draft.parsed.currency }}</dd></div>
+              <div><dt class="text-gray-500 inline">VAT w PLN:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.vat_amount_pln || '—' }}</dd></div>
+            </template>
             <div><dt class="text-gray-500 inline">Brutto:</dt> <dd class="inline font-mono text-gray-200">{{ draft.parsed.gross_amount || '—' }} {{ draft.parsed.currency || '' }}</dd></div>
             <div><dt class="text-gray-500 inline">Termin płatności:</dt> <dd class="inline text-gray-200">{{ draft.parsed.due_date || '—' }}</dd></div>
             <div class="col-span-2"><dt class="text-gray-500 inline">Konto:</dt> <dd class="inline font-mono text-xs text-gray-200">{{ draft.parsed.bank_account || '—' }}</dd></div>

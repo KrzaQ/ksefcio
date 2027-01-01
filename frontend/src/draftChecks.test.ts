@@ -218,3 +218,33 @@ describe('payment method and the account check', () => {
     expect(codes(findings)).not.toContain('no-bank-account')
   })
 })
+
+describe('foreign currency', () => {
+  // The amounts of an invoice KSeF accepted.
+  const eur = {
+    currency: 'EUR', net_amount: '750.00', vat_amount: '172.50', gross_amount: '922.50',
+    exchange_rate: '4.4732', vat_amount_pln: '771.63',
+  }
+  const check = (overrides: Partial<InvoiceData>) =>
+    codes(checkDraft(PLAIN_XML, parsed({ ...eur, ...overrides }), CONTEXT))
+
+  it('raises nothing when the rate and the VAT in PLN agree', () => {
+    expect(check({})).toEqual([])
+  })
+
+  it('blocks when the VAT in PLN is missing', () => {
+    const findings = checkDraft(PLAIN_XML, parsed({ ...eur, vat_amount_pln: undefined }), CONTEXT)
+    expect(blockingFindings(findings).map(f => f.code)).toEqual(['no-vat-in-pln'])
+  })
+
+  it('warns when the rate is missing, or does not give the stated amount', () => {
+    expect(check({ exchange_rate: undefined })).toEqual(['no-exchange-rate'])
+    expect(check({ vat_amount_pln: '717.63' })).toEqual(['vat-in-pln-mismatch'])
+  })
+
+  it('asks for neither when there is no VAT, or the invoice is in PLN', () => {
+    const none = { exchange_rate: undefined, vat_amount_pln: undefined }
+    expect(check({ ...none, vat_amount: '0.00', gross_amount: '750.00' })).toEqual([])
+    expect(check({ ...none, currency: 'PLN' })).toEqual([])
+  })
+})

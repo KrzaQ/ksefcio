@@ -125,6 +125,16 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
     }
   }
 
+  // P_14_1W..P_14_4W repeat the VAT in PLN when the invoice is in another
+  // currency. They restate P_14_*, so they must never be added to vatTotal.
+  let vatPln: number | undefined
+  if (fa) {
+    for (const f of ['P_14_1W', 'P_14_2W', 'P_14_3W', 'P_14_4W']) {
+      const v = parseFloat(childText(fa, f))
+      if (!isNaN(v)) vatPln = (vatPln ?? 0) + v
+    }
+  }
+
   // Settlement (Fa > Rozliczenie > DoZaplaty) — actual amount to pay, may differ from P_15
   const rozliczenie = fa ? find(fa, 'Rozliczenie') : null
   let paymentAmount: string | undefined
@@ -152,9 +162,12 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
 
   // Line items (FaWiersz)
   const lineItems: LineItem[] = []
+  const exchangeRates = new Set<string>()
   if (fa) {
     const rows = fa.getElementsByTagNameNS('*', 'FaWiersz')
     for (const row of rows) {
+      const rate = childText(row as Element, 'KursWaluty')
+      if (rate) exchangeRates.add(rate)
       lineItems.push({
         description: childText(row as Element, 'P_7'),
         unit: childText(row as Element, 'P_8A') || undefined,
@@ -186,6 +199,8 @@ export function parseInvoiceXml(xml: string, ksefRef: string): InvoiceData {
     vat_amount: vatTotal.toFixed(2),
     gross_amount: grossAmount,
     currency,
+    exchange_rate: [...exchangeRates].join(' / ') || undefined,
+    vat_amount_pln: vatPln?.toFixed(2),
     payment_amount: paymentAmount,
     due_date: dueDate,
     bank_account: bankAccount,
