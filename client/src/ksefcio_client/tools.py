@@ -390,6 +390,7 @@ async def create_invoice(
     exemption_basis: str | None = None,
     exemption_kind: str = "ustawa",
     note: str | None = None,
+    exchange_rate: str | float | None = None,
 ) -> dict[str, Any]:
     """Generate an FA(3) invoice and store it as a draft awaiting review."""
     _validate_nip(state, nip)
@@ -403,6 +404,8 @@ async def create_invoice(
     lines = [normalize.line(line) for line in lines]
     bank_account = normalize.bank_account(bank_account)
     payment_method = normalize.payment_method(payment_method)
+    currency = normalize.currency(currency)
+    exchange_rate = normalize.exchange_rate(exchange_rate)
 
     if not number and not number_template:
         raise ValueError("pass either number or number_template")
@@ -461,6 +464,7 @@ async def create_invoice(
             fa3.VatExemption(exemption_basis, kind=exemption_kind)
             if exemption_basis else None
         ),
+        exchange_rate=exchange_rate,
     )
 
     try:
@@ -473,7 +477,12 @@ async def create_invoice(
         "invoice_number": number,
         "line_total": str(invoice.line_total()),
         "total_due": str(invoice.resolved_total()),
+        "currency": currency,
     })
+    if exchange_rate is not None:
+        vat_in_pln = invoice.vat_in_pln()
+        result["exchange_rate"] = exchange_rate
+        result["vat_in_pln"] = str(vat_in_pln) if vat_in_pln is not None else None
     mismatch = invoice.total_mismatch()
     if mismatch is not None:
         # Legitimate when carrying a prior balance, wrong when it is a slip, and

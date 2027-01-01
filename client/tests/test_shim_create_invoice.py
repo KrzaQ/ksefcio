@@ -44,3 +44,11 @@ async def test_a_period_reaches_the_invoice(agent):  # noqa: F811
     root = await call(make_state(agent), period_from="2026-08-01", period_to="2026-08-31")
     assert text(root, "P_6_Od") == "2026-08-01"
     assert text(root, "P_6_Do") == "2026-08-31"
+
+
+async def test_an_exchange_rate_reaches_the_invoice(agent):  # noqa: F811
+    for rate in ("4.3210", "4,3210", 4.321):
+        root = await call(make_state(agent), currency="eur", exchange_rate=rate)
+        assert text(root, "KodWaluty") == "EUR"
+        assert float(text(root, "KursWaluty")) == 4.321
+        assert text(root, "P_14_1W") == "3975.32"  # 920.00 x 4.321

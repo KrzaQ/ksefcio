@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - The MCP shim has `mark_paid` and `mark_ignored`. They set the same flags as the web UI's bulk actions, and an invoice takes its corrections along, as in the web UI. Without `confirmed=true` they write nothing and return a preview: each invoice with its current and new value. If any ref is not found, nothing is written. The flags are plain columns on the server, so this needs no AES key and changes no encrypted data.
+- `create_invoice` takes `exchange_rate`, the PLN price of one unit of the invoice currency. The invoice then states the rate on every line (`KursWaluty`) and the VAT in PLN (`P_14_1W` to `P_14_4W`), which art. 106e ust. 11 requires. An invoice in another currency that charges VAT is refused without a rate. The FA(3) schema has these fields as optional, so neither it nor KSeF reports that they are missing.
 - The MCP `create_invoice` accepts `period_from` and `period_to`. The CLI already did.
 
 ### Fixed

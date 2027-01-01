@@ -442,3 +442,65 @@ def test_seller_may_be_a_person_rather_than_a_company():
     root = parse(build_invoice_xml(inv))
     assert text(root, "f:Podmiot1/f:DaneIdentyfikacyjne/f:Nazwa") == "Pawel Zakrzewski"
     assert validate_xml(build_invoice_xml(inv)) == []
+
+
+# --- Foreign currency ---
+#
+# The schema has every one of these elements as optional, so an invoice without
+# them validates and KSeF accepts it. Only the generator can insist.
+
+
+def test_foreign_currency_states_the_rate_and_the_vat_in_pln():
+    # The net, VAT, rate and PLN amount of an invoice KSeF accepted.
+    root = parse(build_invoice_xml(make(
+        lines=[LineItem("Serwis", 1, "750.00")], currency="EUR", exchange_rate="4.4732")))
+    assert text(root, ".//f:Fa/f:P_14_1") == "172.50"
+    assert text(root, ".//f:Fa/f:P_14_1W") == "771.63"
+    assert text(root, ".//f:Fa/f:P_15") == "922.50"
+    assert text(root, ".//f:FaWiersz/f:KursWaluty") == "4.4732"
+
+
+def test_every_vat_bucket_is_converted_and_the_document_validates():
+    inv = make(lines=[
+        LineItem("basic", 1, "100.00", vat_rate="23"),
+        LineItem("basic too", 1, "100.00", vat_rate="23"),
+        LineItem("reduced 8", 1, "100.00", vat_rate="8"),
+        LineItem("reduced 5", 1, "100.00", vat_rate="5"),
+        LineItem("taxi", 1, "100.00", vat_rate="4"),
+        LineItem("zero", 1, "100.00", vat_rate="0 KR"),
+    ], currency="EUR", exchange_rate="4.4732")
+    xml = build_invoice_xml(inv)
+    assert validate_xml(xml) == []
+    root = parse(xml)
+    assert [text(root, f".//f:Fa/f:P_14_{n}W") for n in (1, 2, 3, 4)] == [
+        "205.77", "35.79", "22.37", "17.89"]
+    assert inv.vat_in_pln() == Decimal("281.82")
+    assert len(root.findall(".//f:KursWaluty", {"f": NS})) == 6
+
+
+def test_foreign_currency_with_vat_needs_a_rate():
+    with pytest.raises(Fa3Error, match="106e ust. 11"):
+        build_invoice_xml(make(currency="EUR"))
+
+
+def test_without_vat_the_rate_is_optional_but_still_written():
+    lines = [LineItem("Programming", 1, "100.00", vat_rate="oo")]
+    without = parse(build_invoice_xml(make(lines=lines, currency="EUR")))
+    assert text(without, ".//f:KursWaluty") is None
+    with_rate = parse(build_invoice_xml(make(lines=lines, currency="EUR", exchange_rate="4.4")))
+    assert text(with_rate, ".//f:KursWaluty") == "4.4"
+    assert text(with_rate, ".//f:P_14_1W") is None
+
+
+def test_pln_invoice_is_unchanged_and_refuses_a_rate():
+    root = parse(build_invoice_xml(make()))
+    assert text(root, ".//f:P_14_1W") is None
+    assert text(root, ".//f:KursWaluty") is None
+    with pytest.raises(Fa3Error, match="in PLN"):
+        build_invoice_xml(make(exchange_rate="4.4732"))
+
+
+@pytest.mark.parametrize("rate", ["0", "-4.4", "NaN", "Infinity", "4.47321234", "four"])
+def test_rejects_an_unusable_rate(rate):
+    with pytest.raises(Fa3Error, match="exchange_rate"):
+        build_invoice_xml(make(currency="EUR", exchange_rate=rate))

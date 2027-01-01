@@ -65,10 +65,12 @@ RATE_FRACTION: dict[str, Decimal] = {
     "5": Decimal("0.05"), "4": Decimal("0.04"), "3": Decimal("0.03"),
 }
 
-# The order P_13_*/P_14_* elements must appear in, per the XSD sequence.
+# The order P_13_*/P_14_* elements must appear in, per the XSD sequence. Each
+# P_14_xW repeats the P_14_x before it in PLN, on a foreign-currency invoice.
 TOTALS_ORDER = [
-    "P_13_1", "P_14_1", "P_13_2", "P_14_2", "P_13_3", "P_14_3",
-    "P_13_4", "P_14_4", "P_13_5", "P_14_5",
+    "P_13_1", "P_14_1", "P_14_1W", "P_13_2", "P_14_2", "P_14_2W",
+    "P_13_3", "P_14_3", "P_14_3W", "P_13_4", "P_14_4", "P_14_4W",
+    "P_13_5", "P_14_5",
     "P_13_6_1", "P_13_6_2", "P_13_6_3", "P_13_7", "P_13_8", "P_13_9",
     "P_13_10", "P_13_11",
 ]
@@ -258,9 +260,51 @@ class Invoice:
     total_due: Decimal | str | None = None
     #: Legal basis for exemption. Required when any line is sold `zw`.
     exemption: VatExemption | None = None
+    #: PLN for one unit of `currency`. Required on a foreign-currency invoice
+    #: that charges VAT, because art. 106e ust. 11 wants that VAT stated in PLN.
+    exchange_rate: Decimal | str | None = None
 
     def has_exempt_lines(self) -> bool:
         return any(line.vat_rate == EXEMPT for line in self.lines)
+
+    def charges_vat(self) -> bool:
+        return any(line.vat_rate in RATE_FRACTION for line in self.lines)
+
+    def resolved_exchange_rate(self) -> Decimal | None:
+        if self.exchange_rate is None:
+            return None
+        return _decimal(self.exchange_rate, "exchange_rate")
+
+    def totals(self) -> dict[str, Decimal]:
+        """The P_13_* and P_14_* amounts, keyed by element name."""
+        totals: dict[str, Decimal] = {}
+
+        def add(element: str, amount: Decimal) -> None:
+            totals[element] = totals.get(element, Decimal("0.00")) + amount
+
+        vat_elements = set()
+        for line in self.lines:
+            net_el, vat_el = RATE_TOTALS[line.vat_rate]
+            add(net_el, line.resolved_net())
+            if vat_el:
+                # Per-line, then summed: recomputing from the net total would
+                # undo the w-stu tax of a gross-quoted line.
+                add(vat_el, line.resolved_vat())
+                vat_elements.add(vat_el)
+
+        rate = self.resolved_exchange_rate()
+        if rate is not None:
+            # Converted from the sum, not per line, so that the stated PLN amount
+            # is the stated VAT times the stated rate and a reader can check it.
+            for vat_el in vat_elements:
+                totals[f"{vat_el}W"] = (totals[vat_el] * rate).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return totals
+
+    def vat_in_pln(self) -> Decimal | None:
+        """VAT converted to PLN, or None when the invoice does not state it."""
+        converted = [v for k, v in self.totals().items() if k.endswith("W")]
+        return sum(converted, Decimal("0.00")) if converted else None
 
     def line_total(self) -> Decimal:
         """Gross total of the lines alone, ignoring any total_due override."""
@@ -369,6 +413,7 @@ def _validate_input(inv: Invoice) -> None:
             f"payment_method {inv.payment_method!r} is not a FA(3) code "
             f"({', '.join(f'{k}={v}' for k, v in PAYMENT_METHODS.items())})"
         )
+    _validate_exchange_rate(inv)
     if inv.due_date and inv.due_date < inv.issue_date:
         raise Fa3Error("due_date is before issue_date")
 
@@ -403,6 +448,29 @@ def _validate_input(inv: Invoice) -> None:
                 "an exemption basis was given but no line is sold as 'zw', "
                 "so the invoice would declare exempt supplies it does not contain"
             )
+
+
+def _validate_exchange_rate(inv: Invoice) -> None:
+    rate = inv.resolved_exchange_rate()
+    if inv.currency == "PLN":
+        if rate is not None:
+            raise Fa3Error("exchange_rate was given, but the invoice is in PLN")
+        return
+    if rate is None:
+        # The schema has P_14_xW as optional, so neither it nor KSeF reports this.
+        if inv.charges_vat():
+            raise Fa3Error(
+                f"an invoice in {inv.currency} that charges VAT needs exchange_rate "
+                f"(PLN for 1 {inv.currency}): art. 106e ust. 11 requires the VAT "
+                "amount in PLN"
+            )
+        return
+    if not rate.is_finite() or rate <= 0:
+        raise Fa3Error(f"exchange_rate must be above zero, got {inv.exchange_rate!r}")
+    if rate != rate.quantize(Decimal("0.000001")):
+        raise Fa3Error(
+            f"exchange_rate {inv.exchange_rate!r} has more than 6 decimal places"
+        )
 
 
 def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
@@ -441,23 +509,10 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
         _sub(period, "P_6_Od", inv.period_from.isoformat())
         _sub(period, "P_6_Do", inv.period_to.isoformat())
 
-    # Bucket the lines by rate, then emit the pairs in schema order.
-    net_by_element: dict[str, Decimal] = {}
-    vat_by_element: dict[str, Decimal] = {}
-    for line in inv.lines:
-        net_el, vat_el = RATE_TOTALS[line.vat_rate]
-        net = line.resolved_net()
-        net_by_element[net_el] = net_by_element.get(net_el, Decimal("0.00")) + net
-        if vat_el:
-            # Per-line, then summed: recomputing from the net total would undo
-            # the w-stu tax of a gross-quoted line.
-            vat_by_element[vat_el] = vat_by_element.get(vat_el, Decimal("0.00")) + line.resolved_vat()
-
+    totals = inv.totals()
     for element in TOTALS_ORDER:
-        if element in net_by_element:
-            _sub(fa, element, _fmt(net_by_element[element]))
-        elif element in vat_by_element:
-            _sub(fa, element, _fmt(vat_by_element[element]))
+        if element in totals:
+            _sub(fa, element, _fmt(totals[element]))
 
     _sub(fa, "P_15", _fmt(inv.resolved_total()))
 
@@ -483,6 +538,7 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
 
     _sub(fa, "RodzajFaktury", "VAT")
 
+    exchange_rate = inv.resolved_exchange_rate()
     for index, line in enumerate(inv.lines, 1):
         row = _sub(fa, "FaWiersz")
         _sub(row, "NrWierszaFa", str(index))
@@ -493,6 +549,8 @@ def build_invoice_xml(inv: Invoice, *, validate: bool = True) -> str:
         _sub(row, "P_9A", _fmt(line.unit_net_price()))
         _sub(row, "P_11", _fmt(line.resolved_net()))
         _sub(row, "P_12", line.vat_rate)
+        if exchange_rate is not None:
+            _sub(row, "KursWaluty", f"{exchange_rate:f}")
 
     if inv.due_date or inv.bank_account or inv.payment_method:
         payment = _sub(fa, "Platnosc")

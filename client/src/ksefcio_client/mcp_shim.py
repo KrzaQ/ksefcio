@@ -244,6 +244,7 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
         payment_method: str | None = "6",
         buyer_reference: str | None = None,
         currency: str = "PLN",
+        exchange_rate: str | float | None = None,
         total_due: str | None = None,
         exemption_basis: str | None = None,
         exemption_kind: str = "ustawa",
@@ -280,6 +281,14 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
             bank_account: 26-digit account number for the payment block.
             payment_method: FA(3) code, "6" (przelew) by default.
             buyer_reference: your own customer reference, stored as IDNabywcy.
+            currency: ISO code, "PLN" by default.
+            exchange_rate: PLN for one unit of currency, e.g. "4.4732". Required
+                when currency is not PLN and any line charges VAT, because the
+                invoice must then state the VAT in PLN (art. 106e ust. 11). It
+                goes on every line, and the VAT in PLN is the VAT total times
+                this rate. Nothing here looks the rate up or checks it: say in
+                `note` which NBP table and date it comes from, so the user can
+                verify it. Optional without VAT, rejected for PLN.
             exemption_basis: required when any line uses vat_rate "zw". The legal
                 provision the exemption rests on, printed on the invoice — art.
                 106e ust. 1 pkt 19 requires it. For residential letting (najem
@@ -303,7 +312,8 @@ def _build_mcp(state: tools.ShimState) -> FastMCP:
             issue_date=issue_date, sale_date=sale_date,
             period_from=period_from, period_to=period_to, due_date=due_date,
             bank_account=bank_account, payment_method=payment_method,
-            buyer_reference=buyer_reference, currency=currency, total_due=total_due,
+            buyer_reference=buyer_reference, currency=currency,
+            exchange_rate=exchange_rate, total_due=total_due,
             exemption_basis=exemption_basis, exemption_kind=exemption_kind,
             note=note,
         )

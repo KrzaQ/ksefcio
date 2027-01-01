@@ -91,6 +91,18 @@ def vat_rate(value: str | int | float | None) -> str | None:
     return VAT_RATE_ALIASES.get(text.lower(), text)
 
 
+def currency(value: str | None) -> str:
+    """`eur` -> `EUR`. Nothing given means PLN."""
+    return str(value or "").strip().upper() or "PLN"
+
+
+def exchange_rate(value: str | int | float | None) -> str | None:
+    """`4,4732`, as NBP prints it, -> `4.4732`."""
+    if value is None:
+        return None
+    return str(value).strip().replace(",", ".") or None
+
+
 def party(data: dict | None) -> dict | None:
     """Normalise the NIP inside a buyer/seller dict, leaving the rest alone."""
     if data is None:
